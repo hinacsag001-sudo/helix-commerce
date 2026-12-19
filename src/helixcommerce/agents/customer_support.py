@@ -1,0 +1,68 @@
+
+from sqlalchemy.orm import Session
+
+from helixcommerce.services.hybrid_retrieval import (
+    retrieve_hybrid_knowledge
+)
+
+
+def customer_support_agent(
+    db: Session,
+    business_id: int,
+    customer_query: str
+):
+    # Step 1: Validate customer query
+    if not customer_query or not customer_query.strip():
+        return {
+            "status": "error",
+            "message": "Customer query cannot be empty.",
+            "answer": None,
+            "sources": []
+        }
+
+    # Step 2: Retrieve relevant knowledge
+    relevant_documents = retrieve_hybrid_knowledge(
+        db=db,
+        business_id=business_id,
+        query=customer_query,
+        limit=5
+    )
+
+    # Step 3: Handle missing information
+    if not relevant_documents:
+        return {
+            "status": "not_found",
+            "message": "No relevant information found in the business knowledge base.",
+            "answer": (
+                "I'm sorry, but I don't have enough information "
+                "to answer your question. Please contact our support team."
+            ),
+            "sources": []
+        }
+
+    # Step 4: Prepare answer from retrieved documents
+    answer_parts = []
+
+    for document in relevant_documents:
+        answer_parts.append(
+            f"{document.title}: {document.content}"
+        )
+
+    answer = (
+        "Here is the relevant information from our knowledge base:\n\n"
+        + "\n\n".join(answer_parts)
+    )
+
+    # Step 5: Return final response
+    return {
+        "status": "success",
+        "message": "Answer retrieved successfully.",
+        "answer": answer,
+        "sources": [
+            {
+                "document_id": document.id,
+                "title": document.title
+            }
+            for document in relevant_documents
+        ]
+    }

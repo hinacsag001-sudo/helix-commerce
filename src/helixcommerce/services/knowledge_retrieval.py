@@ -16,7 +16,8 @@ def retrieve_knowledge(
     db: Session,
     business_id: int,
     query: str,
-    limit: int = 5
+    limit: int = 5,
+    category: str = None
 ):
     if not query or not query.strip():
         return []
@@ -32,9 +33,16 @@ def retrieve_knowledge(
     if not keywords:
         return []
 
-    documents = db.query(KnowledgeBase).filter(
+    documents_query = db.query(KnowledgeBase).filter(
         KnowledgeBase.business_id == business_id
-    ).all()
+    )
+
+    if category:
+        documents_query = documents_query.filter(
+            KnowledgeBase.category == category
+        )
+
+    documents = documents_query.all()
 
     scored_documents = []
 

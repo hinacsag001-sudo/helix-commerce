@@ -78,3 +78,13 @@ def classify_intent(customer_query: str) -> str:
                 return intent
 
     return "unknown"
+INTENT_CATEGORY_MAP = {
+    "order_tracking": "order_tracking",
+    "return": "return",
+    "refund": "refund",
+    "shipping": "shipping",
+    "product_inquiry": "product",
+    "payment": "payment",
+    "general_inquiry": "general",
+    "unknown": None
+}

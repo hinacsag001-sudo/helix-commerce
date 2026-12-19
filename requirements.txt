@@ -1,0 +1,8 @@
+
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic-settings
+pytest
+httpx
+python-dotenv==1.2.4

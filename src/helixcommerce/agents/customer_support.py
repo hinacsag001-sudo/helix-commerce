@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from helixcommerce.services.hybrid_retrieval import (
     retrieve_hybrid_knowledge
 )
-
+from helixcommerce.agents.intent_classifier import classify_intent
 
 def customer_support_agent(
     db: Session,
@@ -19,6 +19,8 @@ def customer_support_agent(
             "answer": None,
             "sources": []
         }
+    # Step 2: Classify customer intent
+    intent = classify_intent(customer_query)
 
     # Step 2: Retrieve relevant knowledge
     relevant_documents = retrieve_hybrid_knowledge(
@@ -33,6 +35,7 @@ def customer_support_agent(
         return {
             "status": "not_found",
             "message": "No relevant information found in the business knowledge base.",
+            "intent": intent,
             "answer": (
                 "I'm sorry, but I don't have enough information "
                 "to answer your question. Please contact our support team."
@@ -57,6 +60,7 @@ def customer_support_agent(
     return {
         "status": "success",
         "message": "Answer retrieved successfully.",
+        "intent": intent,
         "answer": answer,
         "sources": [
             {

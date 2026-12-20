@@ -16,13 +16,14 @@ def test_customer_support_empty_query():
     assert result["sources"] == []
 
 
+
 def test_customer_support_no_relevant_knowledge(monkeypatch):
 
     def mock_retrieval(**kwargs):
         return []
 
     monkeypatch.setattr(
-        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge",
+        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge_with_scores",
         mock_retrieval
     )
 
@@ -34,6 +35,7 @@ def test_customer_support_no_relevant_knowledge(monkeypatch):
 
     assert result["status"] == "not_found"
     assert result["intent"] == "shipping"
+    assert result["confidence"] == "none"
     assert result["answer"] is not None
     assert result["sources"] == []
 
@@ -46,19 +48,25 @@ def test_customer_support_with_relevant_knowledge(monkeypatch):
             self.title = title
             self.content = content
 
-    mock_documents = [
-        MockDocument(
-            id=1,
-            title="Return Policy",
-            content="Customers can return products within 7 days."
-        )
+    mock_document = MockDocument(
+        id=1,
+        title="Return Policy",
+        content="Customers can return products within 7 days."
+    )
+
+    mock_results = [
+        {
+            "document": mock_document,
+            "rrf_score": 0.03,
+            "semantic_similarity": 0.85
+        }
     ]
 
     def mock_retrieval(**kwargs):
-        return mock_documents
+        return mock_results
 
     monkeypatch.setattr(
-        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge",
+        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge_with_scores",
         mock_retrieval
     )
 
@@ -70,9 +78,12 @@ def test_customer_support_with_relevant_knowledge(monkeypatch):
 
     assert result["status"] == "success"
     assert result["intent"] == "return"
+    assert result["confidence"] == "high"
     assert "7 days" in result["answer"]
     assert result["sources"][0]["document_id"] == 1
     assert result["sources"][0]["title"] == "Return Policy"
+
+
 def test_customer_support_routes_by_intent(client, monkeypatch):
     from helixcommerce.agents import customer_support
 
@@ -84,7 +95,7 @@ def test_customer_support_routes_by_intent(client, monkeypatch):
 
     monkeypatch.setattr(
         customer_support,
-        "retrieve_hybrid_knowledge",
+        "retrieve_hybrid_knowledge_with_scores",
         mock_retrieve
     )
 
@@ -101,6 +112,8 @@ def test_customer_support_routes_by_intent(client, monkeypatch):
 
     finally:
         db.close()
+
+
 def test_customer_support_fallback_to_all_categories(monkeypatch):
     from helixcommerce.agents import customer_support
 
@@ -112,7 +125,7 @@ def test_customer_support_fallback_to_all_categories(monkeypatch):
 
     monkeypatch.setattr(
         customer_support,
-        "retrieve_hybrid_knowledge",
+        "retrieve_hybrid_knowledge_with_scores",
         mock_retrieve
     )
 
@@ -134,3 +147,68 @@ def test_customer_support_fallback_to_all_categories(monkeypatch):
 
     finally:
         db.close()
+
+def test_customer_support_low_confidence(monkeypatch):
+
+    class MockDocument:
+        id = 1
+        title = "Shipping Policy"
+        content = "Orders are delivered within 3 to 5 business days."
+
+    def mock_retrieval(**kwargs):
+        return [
+            {
+                "document": MockDocument(),
+                "rrf_score": 0.02,
+                "semantic_similarity": 0.55
+            }
+        ]
+
+    monkeypatch.setattr(
+        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge_with_scores",
+        mock_retrieval
+    )
+
+    result = customer_support_agent(
+        db=None,
+        business_id=1,
+        customer_query="What are your shipping charges?"
+    )
+
+    assert result["status"] == "needs_clarification"
+    assert result["confidence"] == "low"
+    assert result["answer"] is not None
+    assert len(result["sources"]) == 1
+
+def test_customer_support_no_confidence(monkeypatch):
+
+    class MockDocument:
+        id = 1
+        title = "Old Shipping Policy"
+        content = "This policy may no longer be relevant."
+
+    def mock_retrieval(**kwargs):
+        return [
+            {
+                "document": MockDocument(),
+                "rrf_score": 0.01,
+                "semantic_similarity": 0.20
+            }
+        ]
+
+    monkeypatch.setattr(
+        "helixcommerce.agents.customer_support.retrieve_hybrid_knowledge_with_scores",
+        mock_retrieval
+    )
+
+    result = customer_support_agent(
+        db=None,
+        business_id=1,
+        customer_query="What are your shipping charges?"
+    )
+
+    assert result["status"] == "not_found"
+    assert result["confidence"] == "none"
+    assert "support team" in result["answer"]
+    assert result["sources"] == []
+

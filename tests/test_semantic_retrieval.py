@@ -4,7 +4,8 @@ from helixcommerce.services import semantic_retrieval
 
 from conftest import TestingSessionLocal
 from helixcommerce.services.semantic_retrieval import (
-    retrieve_semantic_knowledge
+    retrieve_semantic_knowledge,
+    retrieve_semantic_knowledge_with_scores
 )
 
 
@@ -145,6 +146,35 @@ def test_semantic_retrieval_generates_only_query_embedding(
         assert len(results) == 2
         assert len(embedding_calls) == 1
         assert embedding_calls[0] == "What is the return policy?"
+
+    finally:
+        db.close()
+def test_semantic_retrieval_returns_similarity_scores(client):
+    client.post(
+        "/knowledge-base/",
+        json={
+            "title": "Return Policy",
+            "content": "Customers can return products within 7 days.",
+            "category": "Policy"
+        }
+    )
+
+    db = TestingSessionLocal()
+
+    try:
+        results = retrieve_semantic_knowledge_with_scores(
+            db=db,
+            business_id=1,
+            query="What is the return policy?"
+        )
+
+        assert len(results) > 0
+
+        document, similarity = results[0]
+
+        assert document.title == "Return Policy"
+        assert isinstance(similarity, float)
+        assert -1.0 <= similarity <= 1.0
 
     finally:
         db.close()

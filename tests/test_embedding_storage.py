@@ -1,5 +1,6 @@
-
+import numpy as np
 import json
+import pytest
 
 from conftest import TestingSessionLocal
 
@@ -35,6 +36,7 @@ def test_create_document_saves_embedding(client):
         vector = json.loads(embedding_record.embedding)
 
         assert len(vector) == 384
+        assert np.linalg.norm(vector) == pytest.approx(1.0, abs=1e-5)
 
     finally:
         db.close()

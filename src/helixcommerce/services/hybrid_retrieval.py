@@ -6,8 +6,84 @@ from helixcommerce.services.knowledge_retrieval import (
 )
 
 from helixcommerce.services.semantic_retrieval import (
-    retrieve_semantic_knowledge
+    retrieve_semantic_knowledge_with_scores
 )
+
+
+def retrieve_hybrid_knowledge_with_scores(
+    db: Session,
+    business_id: int,
+    query: str,
+    limit: int = 5,
+    category: str = None
+):
+    # Step 1: Validate query and limit
+    if not query or not query.strip() or limit <= 0:
+        return []
+
+    # Step 2: Keyword retrieval
+    keyword_results = retrieve_knowledge(
+        db=db,
+        business_id=business_id,
+        query=query,
+        limit=limit,
+        category=category
+    )
+
+    # Step 3: Semantic retrieval with similarity scores
+    semantic_results = retrieve_semantic_knowledge_with_scores(
+        db=db,
+        business_id=business_id,
+        query=query,
+        limit=limit,
+        category=category
+    )
+
+    # Step 4: Prepare score storage
+    scores = {}
+    documents = {}
+    semantic_similarities = {}
+
+    # Step 5: Add keyword ranking scores
+    for rank, document in enumerate(keyword_results, start=1):
+        scores[document.id] = (
+            scores.get(document.id, 0.0)
+            + 1 / (60 + rank)
+        )
+
+        documents[document.id] = document
+
+    # Step 6: Add semantic ranking scores
+    for rank, (document, similarity) in enumerate(
+        semantic_results,
+        start=1
+    ):
+        scores[document.id] = (
+            scores.get(document.id, 0.0)
+            + 1 / (60 + rank)
+        )
+
+        documents[document.id] = document
+        semantic_similarities[document.id] = similarity
+
+    # Step 7: Rank combined results
+    ranked_ids = sorted(
+        scores,
+        key=lambda document_id: scores[document_id],
+        reverse=True
+    )
+
+    # Step 8: Return documents with evidence
+    return [
+        {
+            "document": documents[document_id],
+            "rrf_score": scores[document_id],
+            "semantic_similarity": semantic_similarities.get(
+                document_id
+            )
+        }
+        for document_id in ranked_ids[:limit]
+    ]
 
 
 def retrieve_hybrid_knowledge(
@@ -17,16 +93,8 @@ def retrieve_hybrid_knowledge(
     limit: int = 5,
     category: str = None
 ):
-    # Step 1: Validate query
-    if not query or not query.strip():
-        return []
-
-    # Step 2: Validate limit
-    if limit <= 0:
-        return []
-
-    # Step 3: Keyword retrieval
-    keyword_results = retrieve_knowledge(
+    # Preserve the old document-only return format
+    scored_results = retrieve_hybrid_knowledge_with_scores(
         db=db,
         business_id=business_id,
         query=query,
@@ -34,40 +102,7 @@ def retrieve_hybrid_knowledge(
         category=category
     )
 
-    # Step 4: Semantic retrieval
-    semantic_results = retrieve_semantic_knowledge(
-        db=db,
-        business_id=business_id,
-        query=query,
-        limit=limit,
-        category=category
-    )
-
-    # Step 5: Combine ranking scores
-    scores = {}
-    documents = {}
-
-    for rank, document in enumerate(keyword_results, start=1):
-        scores[document.id] = scores.get(document.id, 0) + (
-            1 / (60 + rank)
-        )
-        documents[document.id] = document
-
-    for rank, document in enumerate(semantic_results, start=1):
-        scores[document.id] = scores.get(document.id, 0) + (
-            1 / (60 + rank)
-        )
-        documents[document.id] = document
-
-    # Step 6: Rank combined results
-    ranked_documents = sorted(
-        scores,
-        key=lambda document_id: scores[document_id],
-        reverse=True
-    )
-
-    # Step 7: Return top results
     return [
-        documents[document_id]
-        for document_id in ranked_documents[:limit]
+        item["document"]
+        for item in scored_results
     ]

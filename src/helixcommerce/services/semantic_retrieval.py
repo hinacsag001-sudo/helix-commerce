@@ -14,7 +14,7 @@ from helixcommerce.services.embedding_service import (
 )
 
 
-def retrieve_semantic_knowledge(
+def retrieve_semantic_knowledge_with_scores(
     db: Session,
     business_id: int,
     query: str,
@@ -49,18 +49,16 @@ def retrieve_semantic_knowledge(
 
     documents = documents_query.all()
 
-    # Step 5: Handle missing documents
     if not documents:
         return []
 
-    # Step 6: Generate query embedding
+    # Step 5: Generate query embedding
     query_embedding = generate_embedding(query)
 
-    # Step 7: Calculate semantic similarity
+    # Step 6: Calculate cosine similarity
     scored_documents = []
 
     for document, stored_embedding in documents:
-
         document_embedding = np.array(
             json.loads(stored_embedding.embedding)
         )
@@ -73,14 +71,32 @@ def retrieve_semantic_knowledge(
             (document, similarity)
         )
 
-    # Step 8: Rank documents
+    # Step 7: Rank documents by similarity
     scored_documents.sort(
         key=lambda item: item[1],
         reverse=True
     )
 
-    # Step 9: Return top matching documents
+    return scored_documents[:limit]
+
+
+def retrieve_semantic_knowledge(
+    db: Session,
+    business_id: int,
+    query: str,
+    limit: int = 5,
+    category: str = None
+):
+    # Preserve existing document-only return format
+    scored_results = retrieve_semantic_knowledge_with_scores(
+        db=db,
+        business_id=business_id,
+        query=query,
+        limit=limit,
+        category=category
+    )
+
     return [
         document
-        for document, score in scored_documents[:limit]
+        for document, score in scored_results
     ]

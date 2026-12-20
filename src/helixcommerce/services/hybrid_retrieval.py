@@ -66,10 +66,12 @@ def retrieve_hybrid_knowledge_with_scores(
         documents[document.id] = document
         semantic_similarities[document.id] = similarity
 
-    # Step 7: Rank combined results
     ranked_ids = sorted(
         scores,
-        key=lambda document_id: scores[document_id],
+        key=lambda document_id: (
+            scores[document_id],
+            semantic_similarities.get(document_id, -1.0)
+        ),
         reverse=True
     )
 

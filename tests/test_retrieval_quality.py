@@ -1,11 +1,4 @@
-from helixcommerce.services.retrieval_evaluation import (
-    calculate_hit_rate,
-    calculate_reciprocal_rank,
-    calculate_precision_at_k,
-    calculate_mrr,
-    calculate_average_metric,
-    evaluate_retrieval_quality
-)
+
 from conftest import TestingSessionLocal
 
 from helixcommerce.services.hybrid_retrieval import (
@@ -17,30 +10,61 @@ from helixcommerce.services.retrieval_evaluation import (
     calculate_reciprocal_rank,
     calculate_precision_at_k,
     calculate_mrr,
-    calculate_average_metric
+    calculate_average_metric,
+    evaluate_retrieval_quality,
+    generate_query_wise_report
 )
-evaluation_queries = [
-    {
-        "query": "How many days does delivery usually take?",
-        "type": "direct",
-        "expected_document_id": 2
-    },
-    {
-        "query": "When will my parcel arrive?",
-        "type": "indirect",
-        "expected_document_id": 2
-    },
-    {
-        "query": "When will I get my money back?",
-        "type": "synonym",
-        "expected_document_id": 3
-    },
-    {
-        "query": "Do you provide laptop repair services?",
-        "type": "irrelevant",
-        "expected_document_id": None
-    }
-]
+
+
+def test_evaluate_retrieval_quality():
+
+    class MockDocument:
+        def __init__(self, document_id):
+            self.id = document_id
+
+    evaluation_results = [
+        {
+            "query": "How many days does delivery take?",
+            "type": "direct",
+            "retrieved_documents": [
+                MockDocument(2),
+                MockDocument(1),
+                MockDocument(3)
+            ],
+            "expected_document_id": 2
+        },
+        {
+            "query": "When will my parcel arrive?",
+            "type": "indirect",
+            "retrieved_documents": [
+                MockDocument(1),
+                MockDocument(2),
+                MockDocument(3)
+            ],
+            "expected_document_id": 2
+        },
+        {
+            "query": "When will I get my money back?",
+            "type": "synonym",
+            "retrieved_documents": [
+                MockDocument(3),
+                MockDocument(1),
+                MockDocument(2)
+            ],
+            "expected_document_id": 3
+        }
+    ]
+
+    report = evaluate_retrieval_quality(
+        evaluation_results
+    )
+
+    assert report["hit_rate_at_1"] == 2 / 3
+    assert report["hit_rate_at_3"] == 1.0
+    assert report["precision_at_3"] == 1 / 3
+
+    assert round(report["mrr"], 3) == 0.833
+
 def test_direct_query_hit_rate_at_1(client):
 
     client.post(
@@ -393,5 +417,73 @@ def test_evaluate_retrieval_quality_with_irrelevant_query():
 
     assert report["hit_rate_at_1"] == 1.0
     assert report["hit_rate_at_3"] == 1.0
-    assert report["precision_at_3"] == 0.5
+    assert report["precision_at_3"] == 1 / 3
     assert report["mrr"] == 1.0
+
+def test_generate_query_wise_report():
+
+    class MockDocument:
+        def __init__(self, document_id):
+            self.id = document_id
+
+    evaluation_results = [
+        {
+            "query": "When will my parcel arrive?",
+            "type": "indirect",
+            "retrieved_documents": [
+                MockDocument(2),
+                MockDocument(1),
+                MockDocument(3)
+            ],
+            "expected_document_id": 2
+        },
+        {
+            "query": "How do I repair my laptop?",
+            "type": "irrelevant",
+            "retrieved_documents": [
+                MockDocument(1),
+                MockDocument(3)
+            ],
+            "expected_document_id": None
+        },
+        {
+            "query": "When will my refund arrive?",
+            "type": "synonym",
+            "retrieved_documents": [
+                MockDocument(1),
+                MockDocument(2),
+                MockDocument(3)
+            ],
+            "expected_document_id": 3
+        },
+        {
+            "query": "Where can I exchange a damaged product?",
+            "type": "indirect",
+            "retrieved_documents": [
+                MockDocument(1),
+                MockDocument(2),
+                MockDocument(3)
+            ],
+            "expected_document_id": 4
+        }
+
+    ]
+
+    report = generate_query_wise_report(evaluation_results)
+
+    assert len(report) == 4
+
+    assert report[0]["status"] == "successful"
+    assert report[0]["hit_rate_at_1"] == 1.0
+
+    assert report[1]["status"] == "irrelevant_query"
+    assert report[1]["reciprocal_rank"] is None
+
+    assert report[2]["status"] == "successful"
+    assert report[2]["hit_rate_at_3"] == 1.0
+    assert report[2]["reciprocal_rank"] == 1 / 3
+    assert len(report) == 4
+
+    assert report[3]["status"] == "weak"
+    assert report[3]["hit_rate_at_3"] == 0.0
+    assert report[3]["reciprocal_rank"] == 0.0

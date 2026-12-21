@@ -56,3 +56,5 @@ class KnowledgeBaseUpdate(BaseModel):
 class KnowledgeSearchRequest(BaseModel):
     query: str
     limit: int = 5
+class CustomerChatRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)

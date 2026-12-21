@@ -1,9 +1,15 @@
 
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
 from helixcommerce.api.products import router as products_router
 from helixcommerce.api.businesses import router as businesses_router
 from helixcommerce.api.auth import router as auth_router
 from helixcommerce.api.knowledge_base import router as knowledge_base_router
+from helixcommerce.api.storefront import router as storefront_router
+
 
 app = FastAPI(
     title="HelixCommerce",
@@ -29,9 +35,19 @@ def health_check():
     }
 
 
-# Register Products API
+# Register API routers
 app.include_router(products_router)
 app.include_router(businesses_router)
-# Register Authentication API
 app.include_router(auth_router)
 app.include_router(knowledge_base_router)
+app.include_router(storefront_router)
+
+
+# Serve Customer Storefront
+STATIC_DIR = Path(__file__).parent / "static"
+
+app.mount(
+    "/shop",
+    StaticFiles(directory=STATIC_DIR, html=True),
+    name="customer_storefront"
+)

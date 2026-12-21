@@ -1,0 +1,440 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HelixCommerce | Store</title>
+
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            background: #f5f7fb;
+            color: #202938;
+        }
+
+        header {
+            background: #172554;
+            color: white;
+            padding: 22px 8%;
+        }
+
+        header h1 {
+            font-size: 25px;
+        }
+
+        header p {
+            margin-top: 6px;
+            color: #cbd5e1;
+        }
+
+        .hero {
+            background: #e0e7ff;
+            padding: 55px 8%;
+        }
+
+        .hero h2 {
+            font-size: 34px;
+            margin-bottom: 12px;
+            color: #172554;
+        }
+
+        .hero p {
+            max-width: 600px;
+            line-height: 1.6;
+        }
+
+        .container {
+            padding: 35px 8%;
+        }
+
+        .section-title {
+            margin-bottom: 22px;
+            font-size: 25px;
+        }
+
+        .products {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+        }
+
+        .product-card {
+            background: white;
+            padding: 22px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0,0,0,0.06);
+        }
+
+        .product-card h3 {
+            margin-bottom: 12px;
+            color: #172554;
+        }
+
+        .product-card p {
+            margin-bottom: 10px;
+            line-height: 1.5;
+            color: #64748b;
+        }
+
+        .price {
+            font-size: 19px;
+            font-weight: bold;
+            color: #2563eb;
+        }
+
+        .stock {
+            margin-top: 12px;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        .available {
+            color: #15803d;
+        }
+
+        .unavailable {
+            color: #dc2626;
+        }
+
+        .chat-section {
+            background: white;
+            margin: 20px 8% 50px;
+            padding: 25px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0,0,0,0.06);
+            max-width: 750px;
+        }
+
+        .chat-section h2 {
+            margin-bottom: 8px;
+        }
+
+        .chat-section > p {
+            color: #64748b;
+            margin-bottom: 18px;
+        }
+
+        #chatMessages {
+            height: 300px;
+            overflow-y: auto;
+            background: #f8fafc;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+
+        .message {
+            padding: 11px 14px;
+            border-radius: 9px;
+            margin-bottom: 12px;
+            max-width: 85%;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .user-message {
+            background: #dbeafe;
+            margin-left: auto;
+        }
+
+        .bot-message {
+            background: #e2e8f0;
+        }
+
+        .chat-input {
+            display: flex;
+            gap: 10px;
+        }
+
+        .chat-input input {
+            flex: 1;
+            padding: 13px;
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            min-width: 0;
+        }
+
+        button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        #storeStatus {
+            padding: 15px 8%;
+            color: #64748b;
+        }
+
+        footer {
+            background: #172554;
+            color: white;
+            text-align: center;
+            padding: 20px;
+        }
+
+        @media (max-width: 600px) {
+            .hero h2 {
+                font-size: 27px;
+            }
+
+            .chat-input {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <h1 id="storeName">HelixCommerce Store</h1>
+    <p id="storeDescription">Welcome to our online store.</p>
+</header>
+
+<section class="hero">
+    <h2>Discover Our Products</h2>
+    <p id="welcomeText">
+        Explore our collection and find products that suit your needs.
+    </p>
+</section>
+
+<main>
+    <section class="container">
+        <h2 class="section-title">Our Products</h2>
+
+        <p id="productStatus">Loading products...</p>
+
+        <div class="products" id="productsContainer"></div>
+    </section>
+
+    <section class="chat-section">
+        <h2>AI Customer Support</h2>
+        <p>Ask questions about our products, policies and services.</p>
+
+        <div id="chatMessages">
+            <div class="message bot-message">
+                Hello! How can I help you today?
+            </div>
+        </div>
+
+        <div class="chat-input">
+            <input
+                type="text"
+                id="chatInput"
+                placeholder="Ask your question..."
+                maxlength="2000"
+            >
+
+            <button id="sendButton" onclick="sendMessage()">
+                Send
+            </button>
+        </div>
+    </section>
+</main>
+
+<p id="storeStatus"></p>
+
+<footer>
+    Powered by HelixCommerce
+</footer>
+
+<script>
+    const params = new URLSearchParams(window.location.search);
+    const businessId = Number(params.get("business_id") || 1);
+
+    const productsContainer =
+        document.getElementById("productsContainer");
+
+    const productStatus =
+        document.getElementById("productStatus");
+
+    const chatMessages =
+        document.getElementById("chatMessages");
+
+    const chatInput =
+        document.getElementById("chatInput");
+
+    const sendButton =
+        document.getElementById("sendButton");
+
+
+    async function loadStorefront() {
+        if (!Number.isInteger(businessId) || businessId <= 0) {
+            document.getElementById("storeStatus").textContent =
+                "Invalid store ID.";
+            productStatus.textContent = "";
+            return;
+        }
+
+        try {
+            const response = await fetch(`/store/${businessId}`);
+
+            if (!response.ok) {
+                throw new Error("Store could not be loaded.");
+            }
+
+            const data = await response.json();
+
+            document.getElementById("storeName").textContent =
+                data.business.name;
+
+            document.getElementById("storeDescription").textContent =
+                data.business.description || "Welcome to our store.";
+
+            document.getElementById("welcomeText").textContent =
+                `Explore the collection at ${data.business.name}.`;
+
+            displayProducts(data.products, data.business.currency);
+
+        } catch (error) {
+            productStatus.textContent = error.message;
+        }
+    }
+
+
+    function displayProducts(products, currency) {
+        productsContainer.innerHTML = "";
+
+        if (!products || products.length === 0) {
+            productStatus.textContent =
+                "No products are currently available.";
+            return;
+        }
+
+        productStatus.textContent = "";
+
+        products.forEach(product => {
+            const card = document.createElement("div");
+            card.className = "product-card";
+
+            const name = document.createElement("h3");
+            name.textContent = product.name;
+
+            const description = document.createElement("p");
+            description.textContent =
+                product.description || "No description available.";
+
+            const category = document.createElement("p");
+            category.textContent =
+                "Category: " + (product.category || "General");
+
+            const price = document.createElement("div");
+            price.className = "price";
+            price.textContent =
+                `${currency || ""} ${product.price}`;
+
+            const stock = document.createElement("div");
+            stock.className = "stock " +
+                (product.in_stock ? "available" : "unavailable");
+
+            stock.textContent = product.in_stock
+                ? "In Stock"
+                : "Out of Stock";
+
+            card.append(name, description, category, price, stock);
+            productsContainer.appendChild(card);
+        });
+    }
+
+
+    function addMessage(message, sender) {
+        const messageElement = document.createElement("div");
+
+        messageElement.className =
+            "message " +
+            (sender === "user" ? "user-message" : "bot-message");
+
+        messageElement.textContent = message;
+
+        chatMessages.appendChild(messageElement);
+
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+
+        return messageElement;
+    }
+
+
+    async function sendMessage() {
+        const query = chatInput.value.trim();
+
+        if (!query || sendButton.disabled) {
+            return;
+        }
+
+        addMessage(query, "user");
+
+        chatInput.value = "";
+        sendButton.disabled = true;
+
+        const loadingMessage = addMessage(
+            "Thinking...",
+            "bot"
+        );
+
+        try {
+            const response = await fetch(
+                `/store/${businessId}/chat`,
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        query: query
+                    })
+                }
+            );
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data.detail || "Unable to process your question."
+                );
+            }
+
+            const result = data.response;
+
+            let answer = result.answer ||
+                "I could not find an answer to your question.";
+
+            loadingMessage.textContent = answer;
+
+        } catch (error) {
+            loadingMessage.textContent =
+                "Sorry, something went wrong: " + error.message;
+        } finally {
+            sendButton.disabled = false;
+            chatInput.focus();
+        }
+    }
+
+
+    chatInput.addEventListener("keydown", function(event) {
+        if (event.key === "Enter") {
+            sendMessage();
+        }
+    });
+
+
+    loadStorefront();
+</script>
+
+</body>
+</html>

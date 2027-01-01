@@ -13,6 +13,9 @@ from helixcommerce.database.connection import Base
 from helixcommerce.database.dependencies import get_db
 
 from helixcommerce.api.auth import get_current_user
+from helixcommerce.database.models import Order
+from helixcommerce.agents.registry import AgentRegistry
+from helixcommerce.agents.orchestrator import AgentOrchestrator
 
 
 # Separate in-memory test database
@@ -86,3 +89,60 @@ def client():
 
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=test_engine)
+
+def test_customer_support_order_tracking_through_orchestrator(client):
+    db = TestingSessionLocal()
+
+    try:
+        order = Order(
+            order_number="ORD-3001",
+            customer_name="Integration Customer",
+            status="shipped",
+            total_amount=4500,
+            business_id=1,
+        )
+        db.add(order)
+        db.commit()
+
+        registry = AgentRegistry()
+        registry.register_agent(
+            "support",
+            customer_support_agent
+        )
+
+        orchestrator = AgentOrchestrator(registry)
+
+        result = orchestrator.handle_request(
+            db=db,
+            business_id=1,
+            customer_query="Track my order ORD-3001"
+        )
+
+        assert result["status"] == "success"
+        assert result["agent"] == "support"
+        assert result["intent"] == "order_tracking"
+
+        actual_result = result["result"]
+
+        assert actual_result["status"] == "success"
+        assert actual_result["order"]["order_number"] == "ORD-3001"
+        assert actual_result["order"]["status"] == "shipped"
+
+    finally:
+        db.close()
+
+def test_customer_support_order_tracking_without_number(client):
+    db = TestingSessionLocal()
+
+    try:
+        result = customer_support_agent(
+            db=db,
+            business_id=1,
+            customer_query="Where is my order?"
+        )
+
+        assert result["status"] == "needs_clarification"
+        assert "order number" in result["answer"].lower()
+
+    finally:
+        db.close()

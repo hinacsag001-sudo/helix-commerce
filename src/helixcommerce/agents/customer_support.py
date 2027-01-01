@@ -1,4 +1,5 @@
-
+import re
+from helixcommerce.database.models import Order
 from sqlalchemy.orm import Session
 
 from helixcommerce.services.hybrid_retrieval import (
@@ -12,6 +13,50 @@ from helixcommerce.agents.intent_classifier import (
     classify_intent,
     INTENT_CATEGORY_MAP
 )
+def lookup_customer_order(db: Session, business_id: int, customer_query: str):
+    # Extract order reference, e.g. ORD-1001 or 1001
+    match = re.search(
+        r"\b(ORD-\d+|\d{3,})\b",
+        customer_query,
+        re.IGNORECASE
+    )
+
+    if not match:
+        return {
+            "status": "needs_clarification",
+            "message": "Order number is required.",
+            "answer": "Please share your order number so I can check its status."
+        }
+
+    order_number = match.group(1)
+
+    order = (
+        db.query(Order)
+        .filter(
+            Order.business_id == business_id,
+            Order.order_number.ilike(order_number)
+        )
+        .first()
+    )
+
+    if order is None:
+        return {
+            "status": "not_found",
+            "message": "Order not found.",
+            "answer": "We could not find an order with that number."
+        }
+    return{
+    "status": "success",
+    "message": "Order status retrieved successfully.",
+    "order": {
+        "order_number": order.order_number,
+        "status": order.status
+    },
+    "answer": (
+        f"Your order {order.order_number} is currently "
+        f"{order.status}."
+    )
+}
 
 
 def customer_support_agent(
@@ -30,6 +75,14 @@ def customer_support_agent(
 
     # Step 2: Classify customer intent
     intent = classify_intent(customer_query)
+
+    # Handle actual order tracking directly from the database
+    if intent == "order_tracking":
+        return lookup_customer_order(
+            db=db,
+            business_id=business_id,
+            customer_query=customer_query
+        )
 
     category = INTENT_CATEGORY_MAP.get(intent)
 

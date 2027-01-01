@@ -6,12 +6,24 @@ from helixcommerce.database.dependencies import get_db
 from helixcommerce.database.models import Business, Product
 from helixcommerce.api.schemas import CustomerChatRequest
 from helixcommerce.agents.customer_support import customer_support_agent
+from helixcommerce.agents.registry import AgentRegistry
+from helixcommerce.agents.orchestrator import AgentOrchestrator
+from helixcommerce.agents.sales import sales_agent
 
 
 router = APIRouter(
     prefix="/store",
     tags=["Customer Storefront"]
 )
+agent_registry = AgentRegistry()
+
+agent_registry.register_agent(
+    name="support",
+    agent=customer_support_agent
+)
+agent_registry.register_agent(name="sales", agent=sales_agent)
+
+orchestrator = AgentOrchestrator(agent_registry)
 
 
 @router.get("/{business_id}")
@@ -71,11 +83,17 @@ def customer_chat(
             detail="Store not found."
         )
 
-    result = customer_support_agent(
+    orchestration_result = orchestrator.handle_request(
         db=db,
         business_id=business_id,
         customer_query=request.query
     )
+
+    if orchestration_result["status"] == "success":
+        result = orchestration_result["result"].copy()
+        result["agent"] = orchestration_result["agent"]
+    else:
+        result = orchestration_result
 
     return {
         "store_name": business.name,

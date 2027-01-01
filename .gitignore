@@ -22,3 +22,7 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+
+# Node and frontend builds
+node_modules/
+dist/

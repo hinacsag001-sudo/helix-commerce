@@ -58,3 +58,5 @@ class KnowledgeSearchRequest(BaseModel):
     limit: int = 5
 class CustomerChatRequest(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
+class AgentConfigurationUpdate(BaseModel):
+    enabled: bool

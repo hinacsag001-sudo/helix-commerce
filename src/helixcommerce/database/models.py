@@ -1,5 +1,15 @@
 
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, Text
+from sqlalchemy import (
+    Column,
+    Integer,
+    String,
+    Float,
+    ForeignKey,
+    Text,
+    Boolean,
+    UniqueConstraint,
+)
+from .connection import Base
 from .connection import Base
 
 class Product(Base):
@@ -78,3 +88,58 @@ class KnowledgeEmbedding(Base):
     )
 
     embedding = Column(Text, nullable=False)
+class AgentConfiguration(Base):
+    __tablename__ = "agent_configurations"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "business_id",
+            "agent_name",
+            name="uq_business_agent"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    business_id = Column(
+        Integer,
+        ForeignKey("businesses.id"),
+        nullable=False,
+        index=True
+    )
+
+    agent_name = Column(String(100), nullable=False)
+
+    enabled = Column(Boolean, default=True, nullable=False)
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "business_id",
+            "order_number",
+            name="uq_business_order_number"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    order_number = Column(String(100), nullable=False, index=True)
+
+    customer_name = Column(String(150), nullable=False)
+
+    status = Column(
+        String(50),
+        default="pending",
+        nullable=False
+    )
+
+    total_amount = Column(Float, nullable=False)
+
+    business_id = Column(
+        Integer,
+        ForeignKey("businesses.id"),
+        nullable=False,
+        index=True
+    )

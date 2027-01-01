@@ -1,4 +1,5 @@
-
+from conftest import TestingSessionLocal
+from helixcommerce.database.models import Order
 def test_get_storefront(client):
     response = client.get("/store/1")
 
@@ -44,12 +45,22 @@ def test_customer_chat_success(client, monkeypatch):
             "sources": [{"document_id": 1, "title": "Return Policy"}]
         }
 
-    monkeypatch.setattr(
-        storefront,
-        "customer_support_agent",
-        mock_customer_support_agent
-    )
+    def mock_handle_request(db, business_id, customer_query):
+        return {
+            "status": "success",
+            "agent": "support",
+            "result": mock_customer_support_agent(
+                db=db,
+                business_id=business_id,
+                customer_query=customer_query
+            )
+        }
 
+    monkeypatch.setattr(
+        storefront.orchestrator,
+  "handle_request",
+        mock_handle_request
+    )
     response = client.post(
         "/store/1/chat",
         json={"query": "What is your return policy?"}
@@ -95,5 +106,39 @@ def test_customer_storefront_page(client):
     response = client.get("/shop")
 
     assert response.status_code == 200
-    assert "AI Customer Support" in response.text
-    assert "Our Products" in response.text
+    assert '<div id="root"></div>' in response.text
+    assert "/shop/assets/" in response.text
+    assert "HelixCommerce Store" in response.text
+
+def test_customer_chat_order_tracking(client):
+    db = TestingSessionLocal()
+
+    try:
+        order = Order(
+            order_number="ORD-4001",
+            customer_name="Storefront Customer",
+            status="shipped",
+            total_amount=5000,
+            business_id=1,
+        )
+
+        db.add(order)
+        db.commit()
+
+    finally:
+        db.close()
+
+    response = client.post(
+        "/store/1/chat",
+        json={"query": "Track my order ORD-4001"}
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["response"]["status"] == "success"
+    assert data["response"]["agent"] == "support"
+    assert data["response"]["order"]["order_number"] == "ORD-4001"
+    assert data["response"]["order"]["status"] == "shipped"
+

@@ -114,7 +114,7 @@ def test_customer_support_routes_by_intent(client, monkeypatch):
         db.close()
 
 
-def test_customer_support_fallback_to_all_categories(monkeypatch):
+def test_customer_support_fallback_to_all_categories(client, monkeypatch):
     from helixcommerce.agents import customer_support
 
     retrieval_calls = []

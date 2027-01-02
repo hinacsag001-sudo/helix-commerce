@@ -116,6 +116,23 @@ def test_business_cannot_access_another_business_document(client):
 
     document_id = create_response.json()["id"]
 
+    from conftest import TestingSessionLocal
+    from helixcommerce.database.models import Business
+
+    db = TestingSessionLocal()
+    try:
+        other_biz = Business(
+            id=2,
+            name="Other Store",
+            slug="other-store",
+            industry="Retail",
+            status="active",
+        )
+        db.add(other_biz)
+        db.commit()
+    finally:
+        db.close()
+
     other_user = User(
         id=2,
         full_name="Other User",

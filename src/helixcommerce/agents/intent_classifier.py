@@ -1,3 +1,5 @@
+import re
+
 INTENT_CATEGORIES = [
     "order_tracking",
     "return",
@@ -6,78 +8,79 @@ INTENT_CATEGORIES = [
     "product_inquiry",
     "payment",
     "general_inquiry",
-    "unknown"
+    "unknown",
 ]
+
 INTENT_KEYWORDS = {
     "order_tracking": [
         "where is my order",
         "track my order",
+        "track order",
+        "check my order",
+        "check order",
         "order status",
         "order location",
-        "when will my order arrive"
+        "order number",
+        "order #",
+        "my order",
+        "when will my order arrive",
+        "status of order",
     ],
-
     "return": [
         "return",
         "send back",
         "return policy",
-        "exchange"
+        "exchange",
     ],
-
     "refund": [
         "refund",
         "money back",
         "get my money back",
-        "reimbursement"
+        "reimbursement",
     ],
-
     "shipping": [
         "shipping",
         "delivery charges",
         "delivery time",
         "shipping cost",
-        "deliver"
+        "deliver",
     ],
-
     "product_inquiry": [
         "product",
         "price",
+        "cost of",
         "availability",
         "available",
+        "in stock",
         "stock",
-        "details"
+        "details",
+        "show me",
+        "looking for",
+        "do you have",
+        "do you sell",
+        "recommend",
+        "buy",
+        "purchase",
+        "catalog",
+        "collection",
+        "items",
+        "what else",
     ],
-
     "payment": [
         "payment",
         "pay",
         "paid",
         "payment method",
-        "transaction"
+        "transaction",
     ],
-
     "general_inquiry": [
         "help",
         "support",
         "information",
-        "question"
-    ]
+        "question",
+    ],
 }
-def classify_intent(customer_query: str) -> str:
 
-    if not customer_query or not customer_query.strip():
-        return "unknown"
-
-    query = customer_query.lower().strip()
-
-    for intent, keywords in INTENT_KEYWORDS.items():
-
-        for keyword in keywords:
-
-            if keyword in query:
-                return intent
-
-    return "unknown"
 INTENT_CATEGORY_MAP = {
     "order_tracking": "order_tracking",
     "return": "return",
@@ -86,5 +89,25 @@ INTENT_CATEGORY_MAP = {
     "product_inquiry": "product",
     "payment": "payment",
     "general_inquiry": "general",
-    "unknown": None
+    "unknown": None,
 }
+
+ORDER_REF_PATTERN = re.compile(r"\bORD-\d+\b", re.IGNORECASE)
+
+
+def classify_intent(customer_query: str) -> str:
+    if not customer_query or not customer_query.strip():
+        return "unknown"
+
+    query = customer_query.lower().strip()
+
+    # Any explicit order reference (e.g., ORD-1001) is always order tracking.
+    if ORDER_REF_PATTERN.search(query):
+        return "order_tracking"
+
+    for intent, keywords in INTENT_KEYWORDS.items():
+        for keyword in keywords:
+            if keyword in query:
+                return intent
+
+    return "unknown"

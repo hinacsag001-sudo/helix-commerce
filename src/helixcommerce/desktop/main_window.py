@@ -1,1850 +1,1328 @@
+"""
+Auth-first PySide6 Desktop Application for HelixCommerce (FYP-I 40% baseline).
 
+Security invariant: Zero direct SQLite/SessionLocal access anywhere in the UI.
+Every action goes through FastAPI with Bearer JWT authentication and server-side RBAC.
+"""
 import sys
+import httpx
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDoubleSpinBox, QFormLayout,
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPushButton, QSpinBox, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget
-)
-
-from helixcommerce.database.connection import SessionLocal
-from helixcommerce.database.models import (
-    Business,
-    KnowledgeBase,
-    KnowledgeEmbedding,
-    Order,
-    Product,
-)
-from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout,
-    QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QPushButton, QSpinBox, QStackedWidget,
-    QTableWidget, QTableWidgetItem, QTextEdit, QVBoxLayout, QWidget
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QStackedWidget,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
 
 from helixcommerce.desktop.api_client import HelixAPIClient
 
 
-class HelixCommerceWindow(QMainWindow):
+APP_STYLESHEET = """
+QMainWindow, QDialog { background-color: #F7F3E9; color: #45483A; }
+#sidebar { background-color: #45483A; }
+#logo { color: #F7F3E9; font-size: 19px; font-weight: 800; letter-spacing: 0.5px; }
+#role_badge {
+    background-color: #702F3D;
+    color: #F7F3E9;
+    border: 1px solid #A8B58A;
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11px;
+    font-weight: 700;
+}
+#nav_button {
+    background-color: transparent;
+    color: #E8D8B9;
+    border: none;
+    border-radius: 6px;
+    padding: 10px 12px;
+    text-align: left;
+    font-size: 13px;
+}
+#nav_button:hover { background-color: #32352A; color: #F7F3E9; }
+#logout_button {
+    background-color: #702F3D;
+    color: #F7F3E9;
+    border: none;
+    border-radius: 6px;
+    padding: 10px;
+    font-weight: 600;
+}
+#logout_button:hover { background-color: #58232F; color: #F7F3E9; }
+#card {
+    background-color: #FFFCF6;
+    border: 1px solid #E8D8B9;
+    border-top: 3px solid #A8B58A;
+    border-radius: 10px;
+    padding: 18px;
+}
+#page_title { color: #45483A; font-size: 24px; font-weight: 800; }
+#muted { color: #666959; font-size: 13px; }
+QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox, QSpinBox {
+    background-color: #FFFCF6;
+    border: 1px solid #E8D8B9;
+    border-radius: 6px;
+    padding: 7px;
+    color: #45483A;
+}
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
+    border: 1px solid #702F3D;
+}
+QTableWidget {
+    background-color: #FFFCF6;
+    border: 1px solid #E8D8B9;
+    gridline-color: #E8D8B9;
+    selection-background-color: #E8EDE0;
+    selection-color: #45483A;
+    color: #45483A;
+}
+QHeaderView::section {
+    background-color: #F2E8D5;
+    color: #45483A;
+    border: 1px solid #E8D8B9;
+    padding: 6px;
+    font-weight: 700;
+}
+QPushButton {
+    background-color: #702F3D;
+    color: #F7F3E9;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-weight: 600;
+}
+QPushButton:hover { background-color: #58232F; }
+QPushButton[secondary="true"] { background-color: #E8D8B9; color: #45483A; }
+QPushButton[secondary="true"]:hover { background-color: #DCCAA6; }
+QPushButton[danger="true"] { background-color: #702F3D; color: #F7F3E9; border: 1px solid #58232F; }
+QPushButton[danger="true"]:hover { background-color: #58232F; }
+QCheckBox { color: #45483A; }
+QTabWidget::pane { border: 1px solid #E8D8B9; background-color: #FFFCF6; border-radius: 8px; }
+QTabBar::tab { background-color: #E8D8B9; color: #45483A; padding: 8px 14px; border-top-left-radius: 6px; border-top-right-radius: 6px; margin-right: 4px; font-weight: 600; }
+QTabBar::tab:selected { background-color: #702F3D; color: #F7F3E9; }
+"""
 
-    def __init__(self):
+
+def api_error_text(error: Exception) -> str:
+    if isinstance(error, httpx.HTTPStatusError):
+        try:
+            detail = error.response.json().get("detail")
+            if detail:
+                return str(detail)
+        except Exception:
+            pass
+        return f"Server error ({error.response.status_code})"
+    return str(error)
+
+
+def stat_card(title: str) -> tuple[QFrame, QLabel]:
+    card = QFrame()
+    card.setObjectName("card")
+    layout = QVBoxLayout(card)
+    lbl_title = QLabel(title)
+    lbl_title.setStyleSheet("color: #666959; font-size: 12px; font-weight: 600;")
+    lbl_val = QLabel("0")
+    lbl_val.setStyleSheet("color: #702F3D; font-size: 26px; font-weight: 800;")
+    layout.addWidget(lbl_title)
+    layout.addWidget(lbl_val)
+    return card, lbl_val
+
+
+class LoginWindow(QDialog):
+    """Unified auth-first login & business signup dialog."""
+
+    def __init__(self, api_client: HelixAPIClient):
         super().__init__()
+        self.api_client = api_client
+        self.setWindowTitle("HelixCommerce | Sign In")
+        self.setMinimumWidth(460)
+        self.setStyleSheet(APP_STYLESHEET)
 
-        self.setWindowTitle("HelixCommerce | Business Dashboard")
-        self.setMinimumSize(1100, 700)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(28, 28, 28, 28)
+        layout.setSpacing(14)
 
-        self.stat_labels = {}
-        self.business_selector = None
-        self.business_fields = {}
+        title = QLabel("HELIXCOMMERCE")
+        title.setStyleSheet("font-size: 24px; font-weight: 800; color: #45483A;")
+        subtitle = QLabel("Sign in with your email and password. You will be routed to the Admin or Business workspace based on your role.")
+        subtitle.setObjectName("muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(subtitle)
 
-        self.product_business_selector = None
-        self.product_table = None
-        self.product_fields = {}
+        self.api_url_input = QLineEdit(self.api_client.base_url)
+        url_form = QFormLayout()
+        url_form.addRow("Backend API URL", self.api_url_input)
+        layout.addLayout(url_form)
+
+        tabs = QTabWidget()
+
+        # Login tab
+        login_tab = QWidget()
+        login_layout = QFormLayout(login_tab)
+        self.login_email = QLineEdit()
+        self.login_email.setPlaceholderText("admin@helixcommerce.local or owner@...")
+        self.login_password = QLineEdit()
+        self.login_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.login_status = QLabel("")
+        self.login_status.setStyleSheet("color: #702F3D; font-size: 12px;")
+        self.login_status.setWordWrap(True)
+        login_btn = QPushButton("Sign In")
+        login_btn.clicked.connect(self._handle_login)
+        self.login_password.returnPressed.connect(self._handle_login)
+
+        login_layout.addRow("Email", self.login_email)
+        login_layout.addRow("Password", self.login_password)
+        login_layout.addRow(self.login_status)
+        login_layout.addRow(login_btn)
+        tabs.addTab(login_tab, "Sign In")
+
+        # Register new business tab
+        reg_tab = QWidget()
+        reg_layout = QFormLayout(reg_tab)
+        self.reg_name = QLineEdit()
+        self.reg_email = QLineEdit()
+        self.reg_password = QLineEdit()
+        self.reg_password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.reg_business = QLineEdit()
+        self.reg_industry = QLineEdit()
+        self.reg_status = QLabel("")
+        self.reg_status.setStyleSheet("color: #702F3D; font-size: 12px;")
+        self.reg_status.setWordWrap(True)
+        reg_btn = QPushButton("Create Business Account")
+        reg_btn.clicked.connect(self._handle_register)
+
+        reg_layout.addRow("Full Name", self.reg_name)
+        reg_layout.addRow("Email", self.reg_email)
+        reg_layout.addRow("Password (8+ chars)", self.reg_password)
+        reg_layout.addRow("Business Name", self.reg_business)
+        reg_layout.addRow("Industry", self.reg_industry)
+        reg_layout.addRow(self.reg_status)
+        reg_layout.addRow(reg_btn)
+        tabs.addTab(reg_tab, "Register Business")
+
+        layout.addWidget(tabs)
+
+    def _handle_login(self):
+        self.api_client.set_base_url(self.api_url_input.text().strip() or "http://127.0.0.1:8000")
+        email = self.login_email.text().strip()
+        password = self.login_password.text()
+        if not email or not password:
+            self.login_status.setText("Email and password are required.")
+            return
+        try:
+            self.api_client.login(email, password)
+            self.accept()
+        except Exception as err:
+            self.login_status.setText(api_error_text(err))
+
+    def _handle_register(self):
+        self.api_client.set_base_url(self.api_url_input.text().strip() or "http://127.0.0.1:8000")
+        try:
+            self.api_client.register(
+                full_name=self.reg_name.text().strip(),
+                email=self.reg_email.text().strip(),
+                password=self.reg_password.text(),
+                business_name=self.reg_business.text().strip(),
+                industry=self.reg_industry.text().strip(),
+            )
+            self.api_client.login(self.reg_email.text().strip(), self.reg_password.text())
+            QMessageBox.information(self, "Welcome", "Business account created! Routing to your store dashboard.")
+            self.accept()
+        except Exception as err:
+            self.reg_status.setText(api_error_text(err))
+
+
+class HelixCommerceWindow(QMainWindow):
+    """Role-routed dashboard window: Admin mode vs Business-locked mode."""
+
+    def __init__(self, api_client: HelixAPIClient, on_logout):
+        super().__init__()
+        self.api_client = api_client
+        self.on_logout = on_logout
+        self.user = api_client.current_user or {}
+        self.role = self.user.get("role", "owner")
+        self.is_admin = self.role == "admin"
+
+        self.setWindowTitle(
+            f"HelixCommerce | {'Platform Admin' if self.is_admin else self.user.get('business_name', 'Business Dashboard')}"
+        )
+        self.setMinimumSize(1160, 740)
+        self.setStyleSheet(APP_STYLESHEET)
+
+        # Shared widget state
+        self.pages = QStackedWidget()
+        self.stat_labels: dict[str, QLabel] = {}
         self.selected_product_id = None
+        self.selected_kb_id = None
+        self.selected_order_id = None
+        self.selected_admin_biz_id = None
 
-        self.knowledge_business_selector = None
-        self.knowledge_table = None
-        self.knowledge_fields = {}
-        self.knowledge_search = None
-        self.selected_knowledge_id = None
+        self._build_shell()
 
-        # Agent Management initialization
-        self.api_client = HelixAPIClient()
-        self.agent_email = None
-        self.agent_password = None
-        self.agent_login_status = None
-        self.agent_checkboxes = {}
-
-        # Build UI after initializing application state
-        self.setup_ui()
-
-    # ==================================================
-    # MAIN WINDOW
-    # ==================================================
-
-    def setup_ui(self):
-
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
-
-        main_layout = QHBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+    def _build_shell(self):
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
         sidebar = QFrame()
-        sidebar.setFixedWidth(240)
         sidebar.setObjectName("sidebar")
-
-        sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(18, 25, 18, 20)
-        sidebar_layout.setSpacing(12)
+        sidebar.setFixedWidth(250)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(18, 22, 18, 18)
+        side.setSpacing(8)
 
         logo = QLabel("HELIXCOMMERCE")
         logo.setObjectName("logo")
-        sidebar_layout.addWidget(logo)
+        side.addWidget(logo)
 
-        subtitle = QLabel("AI Business Platform")
-        subtitle.setObjectName("subtitle")
-        sidebar_layout.addWidget(subtitle)
-        sidebar_layout.addSpacing(25)
+        badge_text = (
+            f"PLATFORM ADMIN\n{self.user.get('email', '')}"
+            if self.is_admin
+            else f"{(self.user.get('business_name') or 'My Business').upper()}\n{self.role.upper()} • {self.user.get('email', '')}"
+        )
+        badge = QLabel(badge_text)
+        badge.setObjectName("role_badge")
+        badge.setWordWrap(True)
+        side.addWidget(badge)
+        side.addSpacing(14)
 
-        self.pages = QStackedWidget()
+        if self.is_admin:
+            nav_items = [
+                ("Platform Overview", self._page_admin_overview),
+                ("Businesses", self._page_admin_businesses),
+                ("Manage Business Data", self._page_admin_inspector),
+                ("Users", self._page_admin_users),
+                ("Test Storefront Chat", self._page_admin_chat_tester),
+            ]
+        else:
+            nav_items = [
+                ("Dashboard", self._page_merchant_dashboard),
+                ("My Store Profile", self._page_merchant_profile),
+                ("Products & Inventory", self._page_merchant_products),
+                ("Knowledge Base", self._page_merchant_kb),
+                ("Orders", self._page_merchant_orders),
+                ("Agent Management", self._page_merchant_agents),
+                ("Sales Agent", self._page_merchant_sales),
+                ("Customer Support", self._page_merchant_support),
+                ("FYP-II Roadmap (60%)", self._page_roadmap),
+            ]
 
-        navigation_items = [
-            "Dashboard",
-            "Business Configuration",
-            "Products & Inventory",
-            "Knowledge Base",
-            "Agent Management",
-            "Sales Agent",
-            "Customer Support",
-            "Cart Recovery",
-            "Lead & Booking",
-            "Approvals & Audit",
-            "Workflows & Analytics",
-            "Settings",
-        ]
+        self._refresh_hooks: dict[int, callable] = {}
+        for idx, (label, builder) in enumerate(nav_items):
+            btn = QPushButton(label)
+            btn.setObjectName("nav_button")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, i=idx: self._switch_page(i))
+            side.addWidget(btn)
+            page, refresh_fn = builder()
+            self.pages.addWidget(page)
+            if refresh_fn:
+                self._refresh_hooks[idx] = refresh_fn
 
-        for index, item in enumerate(navigation_items):
+        side.addStretch()
 
-            button = QPushButton(item)
-            button.setObjectName("nav_button")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        logout_btn = QPushButton("Sign Out")
+        logout_btn.setObjectName("logout_button")
+        logout_btn.clicked.connect(self._logout)
+        side.addWidget(logout_btn)
 
-            button.clicked.connect(
-                lambda checked=False, page=index:
-                self.change_page(page)
-            )
-
-            sidebar_layout.addWidget(button)
-            self.pages.addWidget(self.create_page(item, index))
-
-        sidebar_layout.addStretch()
-
-        version = QLabel("HelixCommerce | FYP")
-        version.setObjectName("version")
-        sidebar_layout.addWidget(version)
-
-        content_area = QWidget()
-        content_layout = QVBoxLayout(content_area)
-        content_layout.setContentsMargins(30, 25, 30, 25)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(26, 22, 26, 22)
         content_layout.addWidget(self.pages)
 
-        main_layout.addWidget(sidebar)
-        main_layout.addWidget(content_area)
+        root.addWidget(sidebar)
+        root.addWidget(content, 1)
 
-        self.setStyleSheet("""
-            QMainWindow {
-                background-color: #F5F6FA;
-            }
+        self._switch_page(0)
 
-            #sidebar {
-                background-color: #172033;
-            }
+    def _switch_page(self, index: int):
+        self.pages.setCurrentIndex(index)
+        hook = self._refresh_hooks.get(index)
+        if hook:
+            hook()
 
-            #logo {
-                color: white;
-                font-size: 20px;
-                font-weight: bold;
-            }
+    def _logout(self):
+        self.api_client.clear_session()
+        self.close()
+        self.on_logout()
 
-            #subtitle {
-                color: #AAB4C8;
-                font-size: 12px;
-            }
-
-            #nav_button {
-                background-color: transparent;
-                color: #DCE3F0;
-                border: none;
-                border-radius: 6px;
-                padding: 11px;
-                text-align: left;
-                font-size: 13px;
-            }
-
-            #nav_button:hover {
-                background-color: #2C3B58;
-                color: white;
-            }
-
-            #version {
-                color: #AAB4C8;
-                font-size: 11px;
-            }
-
-            #page_title {
-                color: #172033;
-                font-size: 26px;
-                font-weight: bold;
-            }
-
-            #page_description {
-                color: #68748A;
-                font-size: 14px;
-            }
-
-            #status_card {
-                background-color: white;
-                border-radius: 10px;
-                padding: 20px;
-            }
-
-            QLineEdit, QTextEdit, QComboBox,
-            QDoubleSpinBox, QSpinBox {
-                background-color: white;
-                border: 1px solid #D7DCE5;
-                border-radius: 5px;
-                padding: 7px;
-                color: #172033;
-            }
-
-            QTableWidget {
-                background-color: white;
-                border: 1px solid #D7DCE5;
-                gridline-color: #E5E8EF;
-                selection-background-color: #DCE6F5;
-                selection-color: #172033;
-            }
-
-            QPushButton {
-                background-color: #2C3B58;
-                color: white;
-                border: none;
-                border-radius: 5px;
-                padding: 9px 14px;
-            }
-
-            QPushButton:hover {
-                background-color: #405579;
-            }
-        """)
-
-    # ==================================================
-    # PAGE CREATION
-    # ==================================================
-
-    def create_page(self, title, index):
-
+    def _page_shell(self, title: str, subtitle: str) -> tuple[QWidget, QVBoxLayout]:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
-        layout.setSpacing(15)
+        layout.setSpacing(12)
+        h = QLabel(title)
+        h.setObjectName("page_title")
+        s = QLabel(subtitle)
+        s.setObjectName("muted")
+        s.setWordWrap(True)
+        layout.addWidget(h)
+        layout.addWidget(s)
+        return page, layout
 
-        heading = QLabel(title)
-        heading.setObjectName("page_title")
-        layout.addWidget(heading)
+    # ==================================================
+    # ADMIN PAGES (Platform Admin handles all businesses)
+    # ==================================================
 
-        descriptions = {
-            0: "Welcome to HelixCommerce. Manage your e-commerce business.",
-            1: "View and update your business information.",
-            2: "Add, view, edit, delete products and manage stock.",
-            3: "Manage business knowledge articles for AI agents.",
-        }
-
-        description = QLabel(
-            descriptions.get(
-                index,
-                "Ask customer questions and check order status using the support agent."
-            )
+    def _page_admin_overview(self):
+        page, layout = self._page_shell(
+            "Platform Overview",
+            "Admin-only overview across all businesses registered on HelixCommerce.",
         )
+        grid = QHBoxLayout()
+        for key, label in [
+            ("total_businesses", "Businesses"),
+            ("active_businesses", "Active"),
+            ("suspended_businesses", "Suspended"),
+            ("total_users", "Users"),
+            ("total_products", "Products"),
+            ("total_orders", "Orders"),
+        ]:
+            card, val = stat_card(label)
+            self.stat_labels[f"admin_{key}"] = val
+            grid.addWidget(card)
+        layout.addLayout(grid)
 
-        description.setObjectName("page_description")
-        description.setWordWrap(True)
-        layout.addWidget(description)
-
-        if index == 0:
-            self.build_dashboard(layout)
-
-        elif index == 1:
-            self.build_business_configuration(layout)
-
-        elif index == 2:
-            self.build_products_inventory(layout)
-
-        elif index == 3:
-            self.build_knowledge_base(layout)
-        elif index == 4:
-            self.build_agent_management(layout)
-        elif index == 5:
-            self.build_sales_agent(layout)
-
-        elif index == 6:
-            self.build_service_agent(layout)
-        else:
-            placeholder = QLabel(
-                "This module is not connected yet."
-            )
-            placeholder.setWordWrap(True)
-            layout.addWidget(placeholder)
-
+        btn = QPushButton("Refresh Overview")
+        btn.clicked.connect(self._load_admin_overview)
+        layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch()
-        return page
+        return page, self._load_admin_overview
 
-    # ==================================================
-    # DASHBOARD
-    # ==================================================
-
-    def build_dashboard(self, layout):
-
-        stats_layout = QHBoxLayout()
-
-        stats_layout.addWidget(
-            self.create_stat_card("Total Products", "products")
-        )
-
-        stats_layout.addWidget(
-            self.create_stat_card("Total Businesses", "businesses")
-        )
-
-        stats_layout.addWidget(
-            self.create_stat_card("Knowledge Articles", "knowledge")
-        )
-
-        stats_layout.addWidget(
-            self.create_stat_card("Total Orders", "orders")
-        )
-
-        layout.addLayout(stats_layout)
-
-        refresh_button = QPushButton("Refresh Dashboard")
-        refresh_button.clicked.connect(self.refresh_dashboard_stats)
-        layout.addWidget(refresh_button)
-
-        self.refresh_dashboard_stats()
-
-    def create_stat_card(self, title, key):
-
-        card = QFrame()
-        card.setObjectName("status_card")
-
-        card_layout = QVBoxLayout(card)
-
-        title_label = QLabel(title)
-        title_label.setStyleSheet(
-            "font-size: 13px; color: #68748A;"
-        )
-
-        value_label = QLabel("0")
-        value_label.setStyleSheet(
-            "font-size: 26px; font-weight: bold;"
-        )
-
-        self.stat_labels[key] = value_label
-
-        card_layout.addWidget(title_label)
-        card_layout.addWidget(value_label)
-
-        return card
-
-    def refresh_dashboard_stats(self):
-
-        db = SessionLocal()
-
+    def _load_admin_overview(self):
         try:
-            stats = {
-                "products": db.query(Product).count(),
-                "businesses": db.query(Business).count(),
-                "knowledge": db.query(KnowledgeBase).count(),
-                "orders": db.query(Order).count(),
-            }
+            data = self.api_client.admin_overview()
+            for key, value in data.items():
+                lbl = self.stat_labels.get(f"admin_{key}")
+                if lbl:
+                    lbl.setText(str(value))
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            for key, value in stats.items():
-                if key in self.stat_labels:
-                    self.stat_labels[key].setText(str(value))
-
-        except Exception as error:
-            print("Dashboard error:", error)
-
-        finally:
-            db.close()
-
-    # ==================================================
-    # BUSINESS CONFIGURATION
-    # ==================================================
-
-    def build_business_configuration(self, layout):
-
-        layout.addWidget(QLabel("Select Business"))
-
-        self.business_selector = QComboBox()
-        layout.addWidget(self.business_selector)
+    def _page_admin_businesses(self):
+        page, layout = self._page_shell(
+            "Businesses Management",
+            "Create, edit, suspend, or remove businesses. Only the platform admin has access to this screen.",
+        )
+        self.admin_biz_table = QTableWidget(0, 7)
+        self.admin_biz_table.setHorizontalHeaderLabels(
+            ["ID", "Name", "Slug", "Industry", "Status", "Products", "Orders"]
+        )
+        self.admin_biz_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.admin_biz_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.admin_biz_table.horizontalHeader().setStretchLastSection(True)
+        self.admin_biz_table.itemSelectionChanged.connect(self._select_admin_business)
+        layout.addWidget(self.admin_biz_table, 1)
 
         form = QFormLayout()
+        self.ab_name = QLineEdit()
+        self.ab_industry = QLineEdit()
+        self.ab_currency = QLineEdit("PKR")
+        self.ab_tone = QLineEdit("friendly and professional")
+        self.ab_status = QComboBox()
+        self.ab_status.addItems(["active", "suspended"])
+        self.ab_desc = QLineEdit()
+        self.ab_owner_name = QLineEdit()
+        self.ab_owner_email = QLineEdit()
+        self.ab_owner_pass = QLineEdit()
+        self.ab_owner_pass.setEchoMode(QLineEdit.EchoMode.Password)
 
-        self.business_fields = {
-            "name": QLineEdit(),
-            "industry": QLineEdit(),
-            "description": QTextEdit(),
-            "currency": QLineEdit(),
-            "timezone": QLineEdit(),
-            "website": QLineEdit(),
-        }
-
-        self.business_fields["description"].setMaximumHeight(90)
-
-        form.addRow("Business Name", self.business_fields["name"])
-        form.addRow("Industry", self.business_fields["industry"])
-        form.addRow("Description", self.business_fields["description"])
-        form.addRow("Currency", self.business_fields["currency"])
-        form.addRow("Timezone", self.business_fields["timezone"])
-        form.addRow("Website", self.business_fields["website"])
-
+        form.addRow("Name *", self.ab_name)
+        form.addRow("Industry *", self.ab_industry)
+        form.addRow("Description", self.ab_desc)
+        form.addRow("Currency", self.ab_currency)
+        form.addRow("AI Tone", self.ab_tone)
+        form.addRow("Status", self.ab_status)
+        form.addRow("Owner Name (on create)", self.ab_owner_name)
+        form.addRow("Owner Email (on create)", self.ab_owner_email)
+        form.addRow("Owner Password (on create)", self.ab_owner_pass)
         layout.addLayout(form)
 
-        save_button = QPushButton("Save Business Changes")
-        save_button.clicked.connect(self.save_business_changes)
-        layout.addWidget(save_button)
+        row = QHBoxLayout()
+        for label, cb, prop in [
+            ("Create Business", self._admin_create_business, None),
+            ("Update Selected", self._admin_update_business, None),
+            ("Delete Selected", self._admin_delete_business, "danger"),
+            ("Refresh", self._load_admin_businesses, "secondary"),
+        ]:
+            b = QPushButton(label)
+            if prop:
+                b.setProperty(prop, True)
+            b.clicked.connect(cb)
+            row.addWidget(b)
+        layout.addLayout(row)
+        return page, self._load_admin_businesses
 
-        self.business_selector.currentIndexChanged.connect(
-            self.load_selected_business
-        )
-
-        self.load_businesses()
-
-    def load_businesses(self):
-
-        db = SessionLocal()
-
+    def _load_admin_businesses(self):
         try:
-            businesses = (
-                db.query(Business)
-                .order_by(Business.id)
-                .all()
-            )
-
-            self.business_selector.blockSignals(True)
-            self.business_selector.clear()
-
-            for business in businesses:
-                self.business_selector.addItem(
-                    f"{business.name} (ID: {business.id})",
-                    business.id
-                )
-
-            self.business_selector.blockSignals(False)
-
-            if businesses:
-                self.load_selected_business()
-            else:
-                self.clear_business_fields()
-
-        except Exception as error:
-            self.business_selector.blockSignals(False)
-            QMessageBox.critical(self, "Database Error", str(error))
-
-        finally:
-            db.close()
-
-    def clear_business_fields(self):
-
-        for field in self.business_fields.values():
-            field.clear()
-
-    def load_selected_business(self, index=None):
-
-        business_id = self.business_selector.currentData()
-
-        if business_id is None:
-            self.clear_business_fields()
-            return
-
-        db = SessionLocal()
-
-        try:
-            business = (
-                db.query(Business)
-                .filter(Business.id == business_id)
-                .first()
-            )
-
-            if business is None:
-                return
-
-            self.business_fields["name"].setText(business.name or "")
-            self.business_fields["industry"].setText(
-                business.industry or ""
-            )
-            self.business_fields["description"].setPlainText(
-                business.description or ""
-            )
-            self.business_fields["currency"].setText(
-                business.currency or ""
-            )
-            self.business_fields["timezone"].setText(
-                business.timezone or ""
-            )
-            self.business_fields["website"].setText(
-                business.website or ""
-            )
-
-        except Exception as error:
-            QMessageBox.critical(self, "Database Error", str(error))
-
-        finally:
-            db.close()
-
-    def save_business_changes(self):
-
-        business_id = self.business_selector.currentData()
-
-        if business_id is None:
-            QMessageBox.warning(
-                self, "No Business", "Select a business first."
-            )
-            return
-
-        name = self.business_fields["name"].text().strip()
-
-        if not name:
-            QMessageBox.warning(
-                self, "Validation Error", "Business name is required."
-            )
-            return
-
-        db = SessionLocal()
-
-        try:
-            business = (
-                db.query(Business)
-                .filter(Business.id == business_id)
-                .first()
-            )
-
-            if business is None:
-                return
-
-            business.name = name
-            business.industry = (
-                self.business_fields["industry"].text().strip()
-            )
-            business.description = (
-                self.business_fields["description"].toPlainText().strip()
-            )
-            business.currency = (
-                self.business_fields["currency"].text().strip()
-            )
-            business.timezone = (
-                self.business_fields["timezone"].text().strip()
-            )
-            business.website = (
-                self.business_fields["website"].text().strip()
-            )
-
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Business updated successfully!"
-            )
-
-            self.load_businesses()
-            selected_index = self.business_selector.findData(business_id)
-
-            if selected_index >= 0:
-                self.business_selector.setCurrentIndex(selected_index)
-
-            self.refresh_dashboard_stats()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(self, "Save Error", str(error))
-
-        finally:
-            db.close()
-
-    # ==================================================
-    # PRODUCTS & INVENTORY
-    # ==================================================
-
-    def build_products_inventory(self, layout):
-
-        layout.addWidget(QLabel("Select Business"))
-
-        self.product_business_selector = QComboBox()
-        self.product_business_selector.currentIndexChanged.connect(
-            self.load_products
-        )
-
-        layout.addWidget(self.product_business_selector)
-
-        self.product_table = QTableWidget()
-        self.product_table.setColumnCount(6)
-
-        self.product_table.setHorizontalHeaderLabels([
-            "ID", "Product Name", "Category",
-            "Price", "Stock", "Description"
-        ])
-
-        self.product_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
-
-        self.product_table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
-        )
-
-        self.product_table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
-
-        self.product_table.horizontalHeader().setStretchLastSection(True)
-        self.product_table.itemSelectionChanged.connect(
-            self.load_selected_product
-        )
-
-        layout.addWidget(self.product_table, 2)
-
-        form = QFormLayout()
-
-        self.product_fields = {
-            "name": QLineEdit(),
-            "category": QLineEdit(),
-            "description": QTextEdit(),
-            "price": QDoubleSpinBox(),
-            "stock_quantity": QSpinBox(),
-        }
-
-        self.product_fields["description"].setMaximumHeight(65)
-        self.product_fields["price"].setDecimals(2)
-        self.product_fields["price"].setRange(0, 999999999)
-        self.product_fields["stock_quantity"].setRange(0, 999999999)
-
-        form.addRow("Product Name *", self.product_fields["name"])
-        form.addRow("Category", self.product_fields["category"])
-        form.addRow("Description", self.product_fields["description"])
-        form.addRow("Price *", self.product_fields["price"])
-        form.addRow("Stock Quantity *", self.product_fields["stock_quantity"])
-
-        layout.addLayout(form)
-
-        buttons = QHBoxLayout()
-
-        actions = [
-            ("Add Product", self.add_product),
-            ("Update Selected", self.update_product),
-            ("Delete Selected", self.delete_product),
-            ("Clear Form", self.clear_product_form),
-            ("Refresh Products", self.load_products),
-        ]
-
-        for label, callback in actions:
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            buttons.addWidget(button)
-
-        layout.addLayout(buttons)
-        self.load_product_businesses()
-
-    def load_product_businesses(self):
-
-        db = SessionLocal()
-
-        try:
-            businesses = (
-                db.query(Business)
-                .order_by(Business.id)
-                .all()
-            )
-
-            self.product_business_selector.blockSignals(True)
-            self.product_business_selector.clear()
-
-            for business in businesses:
-                self.product_business_selector.addItem(
-                    f"{business.name} (ID: {business.id})",
-                    business.id
-                )
-
-            self.product_business_selector.blockSignals(False)
-            self.load_products()
-
-        except Exception as error:
-            self.product_business_selector.blockSignals(False)
-            QMessageBox.critical(self, "Database Error", str(error))
-
-        finally:
-            db.close()
-
-    def load_products(self, index=None):
-
-        if self.product_table is None:
-            return
-
-        business_id = self.product_business_selector.currentData()
-
-        self.product_table.setRowCount(0)
-        self.clear_product_form()
-
-        if business_id is None:
-            return
-
-        db = SessionLocal()
-
-        try:
-            products = (
-                db.query(Product)
-                .filter(Product.business_id == business_id)
-                .order_by(Product.id.desc())
-                .all()
-            )
-
-            self.product_table.setRowCount(len(products))
-
-            for row, product in enumerate(products):
-
-                values = [
-                    product.id,
-                    product.name or "",
-                    product.category or "",
-                    product.price if product.price is not None else 0,
-                    product.stock_quantity or 0,
-                    product.description or "",
+            self._admin_businesses_cache = self.api_client.admin_list_businesses()
+            self.admin_biz_table.setRowCount(len(self._admin_businesses_cache))
+            for r, b in enumerate(self._admin_businesses_cache):
+                counts = b.get("counts", {})
+                vals = [
+                    b["id"],
+                    b["name"],
+                    b.get("slug") or "",
+                    b.get("industry") or "",
+                    b.get("status") or "active",
+                    counts.get("products", 0),
+                    counts.get("orders", 0),
                 ]
+                for c, v in enumerate(vals):
+                    item = QTableWidgetItem(str(v))
+                    if c == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, b)
+                    self.admin_biz_table.setItem(r, c, item)
+            self.admin_biz_table.resizeColumnsToContents()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-                for column, value in enumerate(values):
+    def _select_admin_business(self):
+        items = self.admin_biz_table.selectedItems()
+        if not items:
+            self.selected_admin_biz_id = None
+            return
+        b = self.admin_biz_table.item(items[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        self.selected_admin_biz_id = b["id"]
+        self.ab_name.setText(b.get("name") or "")
+        self.ab_industry.setText(b.get("industry") or "")
+        self.ab_desc.setText(b.get("description") or "")
+        self.ab_currency.setText(b.get("currency") or "PKR")
+        self.ab_tone.setText(b.get("tone") or "friendly and professional")
+        self.ab_status.setCurrentText(b.get("status") or "active")
 
-                    item = QTableWidgetItem(str(value))
+    def _admin_create_business(self):
+        payload = {
+            "name": self.ab_name.text().strip(),
+            "industry": self.ab_industry.text().strip(),
+            "description": self.ab_desc.text().strip() or None,
+            "currency": self.ab_currency.text().strip() or "PKR",
+            "tone": self.ab_tone.text().strip() or "friendly and professional",
+            "status": self.ab_status.currentText(),
+        }
+        if self.ab_owner_email.text().strip():
+            payload["owner_full_name"] = self.ab_owner_name.text().strip()
+            payload["owner_email"] = self.ab_owner_email.text().strip()
+            payload["owner_password"] = self.ab_owner_pass.text()
+        try:
+            self.api_client.admin_create_business(payload)
+            QMessageBox.information(self, "Created", "Business created successfully.")
+            self.ab_owner_name.clear()
+            self.ab_owner_email.clear()
+            self.ab_owner_pass.clear()
+            self._load_admin_businesses()
+        except Exception as err:
+            QMessageBox.critical(self, "Create Error", api_error_text(err))
 
-                    if column == 0:
-                        item.setData(
-                            Qt.ItemDataRole.UserRole, product.id
-                        )
+    def _admin_update_business(self):
+        if not self.selected_admin_biz_id:
+            QMessageBox.warning(self, "Select Business", "Select a business row first.")
+            return
+        payload = {
+            "name": self.ab_name.text().strip(),
+            "industry": self.ab_industry.text().strip(),
+            "description": self.ab_desc.text().strip() or None,
+            "currency": self.ab_currency.text().strip() or "PKR",
+            "tone": self.ab_tone.text().strip() or "friendly and professional",
+            "status": self.ab_status.currentText(),
+        }
+        try:
+            self.api_client.admin_update_business(self.selected_admin_biz_id, payload)
+            QMessageBox.information(self, "Updated", "Business updated successfully.")
+            self._load_admin_businesses()
+        except Exception as err:
+            QMessageBox.critical(self, "Update Error", api_error_text(err))
 
-                    self.product_table.setItem(row, column, item)
+    def _admin_delete_business(self):
+        if not self.selected_admin_biz_id:
+            QMessageBox.warning(self, "Select Business", "Select a business row first.")
+            return
+        confirm = QMessageBox.question(
+            self,
+            "Confirm Delete",
+            f"Delete business ID {self.selected_admin_biz_id} and ALL its products, KB, orders, and users?",
+        )
+        if confirm != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.api_client.admin_delete_business(self.selected_admin_biz_id)
+            self.selected_admin_biz_id = None
+            self._load_admin_businesses()
+        except Exception as err:
+            QMessageBox.critical(self, "Delete Error", api_error_text(err))
 
-            self.product_table.resizeColumnsToContents()
+    def _page_admin_inspector(self):
+        page, layout = self._page_shell(
+            "Manage Business Data (Admin Only)",
+            "Explicitly select a business to inspect or manage its products, knowledge base, orders, and AI agents.",
+        )
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Select Business:"))
+        self.inspector_selector = QComboBox()
+        self.inspector_selector.currentIndexChanged.connect(self._load_inspector_data)
+        top.addWidget(self.inspector_selector, 1)
+        layout.addLayout(top)
 
-        except Exception as error:
-            QMessageBox.critical(self, "Products Error", str(error))
+        tabs = QTabWidget()
 
-        finally:
-            db.close()
+        # Products tab
+        ptab = QWidget()
+        pl = QVBoxLayout(ptab)
+        self.ins_prod_table = QTableWidget(0, 5)
+        self.ins_prod_table.setHorizontalHeaderLabels(["ID", "Name", "Category", "Price", "Stock"])
+        self.ins_prod_table.horizontalHeader().setStretchLastSection(True)
+        pl.addWidget(self.ins_prod_table)
+        tabs.addTab(ptab, "Products")
 
-        self.refresh_dashboard_stats()
+        # KB tab
+        ktab = QWidget()
+        kl = QVBoxLayout(ktab)
+        self.ins_kb_table = QTableWidget(0, 4)
+        self.ins_kb_table.setHorizontalHeaderLabels(["ID", "Title", "Category", "Content"])
+        self.ins_kb_table.horizontalHeader().setStretchLastSection(True)
+        kl.addWidget(self.ins_kb_table)
+        tabs.addTab(ktab, "Knowledge Base")
 
-    def load_selected_product(self):
+        # Orders tab
+        otab = QWidget()
+        ol = QVBoxLayout(otab)
+        self.ins_ord_table = QTableWidget(0, 5)
+        self.ins_ord_table.setHorizontalHeaderLabels(["ID", "Order #", "Customer", "Status", "Total"])
+        self.ins_ord_table.horizontalHeader().setStretchLastSection(True)
+        ol.addWidget(self.ins_ord_table)
+        tabs.addTab(otab, "Orders")
 
-        selected_items = self.product_table.selectedItems()
+        # Agents tab
+        atab = QWidget()
+        al = QVBoxLayout(atab)
+        self.ins_agent_checks: dict[str, QCheckBox] = {}
+        for name in ("sales", "support"):
+            cb = QCheckBox(f"Enable {name.title()} Agent")
+            cb.toggled.connect(lambda checked, n=name: self._toggle_admin_agent(n, checked))
+            self.ins_agent_checks[name] = cb
+            al.addWidget(cb)
+        al.addStretch()
+        tabs.addTab(atab, "AI Agents")
 
-        if not selected_items:
+        layout.addWidget(tabs, 1)
+
+        def refresh():
+            try:
+                businesses = self.api_client.admin_list_businesses()
+                self.inspector_selector.blockSignals(True)
+                self.inspector_selector.clear()
+                for b in businesses:
+                    self.inspector_selector.addItem(f"{b['name']} (ID: {b['id']})", b["id"])
+                self.inspector_selector.blockSignals(False)
+                self._load_inspector_data()
+            except Exception as err:
+                QMessageBox.critical(self, "Error", api_error_text(err))
+
+        return page, refresh
+
+    def _load_inspector_data(self):
+        biz_id = self.inspector_selector.currentData()
+        if biz_id is None:
+            return
+        try:
+            prods = self.api_client.admin_list_products(biz_id)
+            self.ins_prod_table.setRowCount(len(prods))
+            for r, p in enumerate(prods):
+                for c, v in enumerate([p["id"], p["name"], p.get("category") or "", p["price"], p["stock_quantity"]]):
+                    self.ins_prod_table.setItem(r, c, QTableWidgetItem(str(v)))
+
+            docs = self.api_client.admin_list_kb(biz_id)
+            self.ins_kb_table.setRowCount(len(docs))
+            for r, d in enumerate(docs):
+                for c, v in enumerate([d["id"], d["title"], d["category"], d["content"]]):
+                    self.ins_kb_table.setItem(r, c, QTableWidgetItem(str(v)))
+
+            orders = self.api_client.admin_list_orders(biz_id)
+            self.ins_ord_table.setRowCount(len(orders))
+            for r, o in enumerate(orders):
+                for c, v in enumerate([o["id"], o["order_number"], o["customer_name"], o["status"], o["total_amount"]]):
+                    self.ins_ord_table.setItem(r, c, QTableWidgetItem(str(v)))
+
+            agents = self.api_client.admin_list_agents(biz_id).get("agents", {})
+            for name, cb in self.ins_agent_checks.items():
+                cb.blockSignals(True)
+                cb.setChecked(bool(agents.get(name, {}).get("enabled", True)))
+                cb.blockSignals(False)
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
+
+    def _toggle_admin_agent(self, agent_name: str, enabled: bool):
+        biz_id = self.inspector_selector.currentData()
+        if biz_id is None:
+            return
+        try:
+            self.api_client.admin_update_agent(biz_id, agent_name, enabled)
+        except Exception as err:
+            QMessageBox.critical(self, "Agent Error", api_error_text(err))
+
+    def _page_admin_users(self):
+        page, layout = self._page_shell("Platform Users", "All admin, owner, and staff accounts across HelixCommerce.")
+        self.users_table = QTableWidget(0, 6)
+        self.users_table.setHorizontalHeaderLabels(["ID", "Full Name", "Email", "Role", "Business", "Active"])
+        self.users_table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.users_table, 1)
+
+        def refresh():
+            try:
+                users = self.api_client.admin_list_users()
+                self.users_table.setRowCount(len(users))
+                for r, u in enumerate(users):
+                    vals = [
+                        u["id"],
+                        u["full_name"],
+                        u["email"],
+                        u["role"],
+                        u.get("business_name") or "Platform (All)",
+                        "Yes" if u.get("is_active", True) else "No",
+                    ]
+                    for c, v in enumerate(vals):
+                        self.users_table.setItem(r, c, QTableWidgetItem(str(v)))
+                self.users_table.resizeColumnsToContents()
+            except Exception as err:
+                QMessageBox.critical(self, "Error", api_error_text(err))
+
+        return page, refresh
+
+    def _page_admin_chat_tester(self):
+        page, layout = self._page_shell(
+            "Test Storefront Chat (Business Grounding Check)",
+            "Compare how agents answer differently for each store using its own catalog, policies, tone, and orders.",
+        )
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Store:"))
+        self.admin_chat_biz = QComboBox()
+        top.addWidget(self.admin_chat_biz, 1)
+        layout.addLayout(top)
+
+        self.admin_chat_query = QLineEdit()
+        self.admin_chat_query.setPlaceholderText("Ask about shipping, products, or order ORD-1001...")
+        self.admin_chat_name = QLineEdit()
+        self.admin_chat_name.setPlaceholderText("Optional customer name (for order tracking verification)")
+        send_btn = QPushButton("Send Test Message")
+        self.admin_chat_out = QTextEdit()
+        self.admin_chat_out.setReadOnly(True)
+
+        def send():
+            slug = self.admin_chat_biz.currentData()
+            if not slug:
+                return
+            try:
+                res = self.api_client.storefront_chat(
+                    slug,
+                    self.admin_chat_query.text().strip(),
+                    self.admin_chat_name.text().strip() or None,
+                )
+                r = res.get("response", {})
+                self.admin_chat_out.setPlainText(
+                    f"Store: {res.get('store_name')}\n"
+                    f"Agent: {r.get('agent', '-')}\n"
+                    f"Status: {r.get('status', '-')}\n"
+                    f"Mode: {r.get('generation_mode', '-')}\n\n"
+                    f"{r.get('answer') or r.get('message', '')}"
+                )
+            except Exception as err:
+                self.admin_chat_out.setPlainText(f"Error: {api_error_text(err)}")
+
+        send_btn.clicked.connect(send)
+        layout.addWidget(self.admin_chat_query)
+        layout.addWidget(self.admin_chat_name)
+        layout.addWidget(send_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.admin_chat_out, 1)
+
+        def refresh():
+            try:
+                businesses = self.api_client.admin_list_businesses()
+                self.admin_chat_biz.clear()
+                for b in businesses:
+                    self.admin_chat_biz.addItem(f"{b['name']} (/shop/{b.get('slug')})", b.get("slug") or str(b["id"]))
+            except Exception as err:
+                QMessageBox.critical(self, "Error", api_error_text(err))
+
+        return page, refresh
+
+    # ==================================================
+    # BUSINESS PAGES (Strictly locked to own business_id)
+    # ==================================================
+
+    def _page_merchant_dashboard(self):
+        page, layout = self._page_shell(
+            f"{self.user.get('business_name', 'My Store')} Dashboard",
+            "Locked strictly to your business account. No other store's data is accessible from this workspace.",
+        )
+        grid = QHBoxLayout()
+        for key, label in [
+            ("products", "Products"),
+            ("kb", "Knowledge Articles"),
+            ("orders", "Orders"),
+        ]:
+            card, val = stat_card(label)
+            self.stat_labels[f"m_{key}"] = val
+            grid.addWidget(card)
+        layout.addLayout(grid)
+
+        self.store_link_label = QLabel("")
+        self.store_link_label.setStyleSheet("font-size: 13px; color: #702F3D; font-weight: 700;")
+        self.store_link_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.store_link_label)
+
+        btn = QPushButton("Refresh")
+        btn.clicked.connect(self._load_merchant_dashboard)
+        layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
+        return page, self._load_merchant_dashboard
+
+    def _load_merchant_dashboard(self):
+        try:
+            biz = self.api_client.get_my_business()
+            prods = self.api_client.get_products()
+            kb = self.api_client.get_knowledge_articles()
+            orders = self.api_client.get_orders()
+            self.stat_labels["m_products"].setText(str(len(prods)))
+            self.stat_labels["m_kb"].setText(str(len(kb)))
+            self.stat_labels["m_orders"].setText(str(len(orders)))
+            self.store_link_label.setText(
+                f"Public Customer Storefront: {self.api_client.base_url}/shop/{biz.get('slug') or biz['id']}"
+            )
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
+
+    def _page_merchant_profile(self):
+        page, layout = self._page_shell(
+            "My Store Profile & AI Tone",
+            "Changes here immediately ground your Sales and Customer Support agents to your business.",
+        )
+        form = QFormLayout()
+        self.mp_name = QLineEdit()
+        self.mp_industry = QLineEdit()
+        self.mp_desc = QTextEdit()
+        self.mp_desc.setMaximumHeight(90)
+        self.mp_currency = QLineEdit()
+        self.mp_timezone = QLineEdit()
+        self.mp_website = QLineEdit()
+        self.mp_tone = QLineEdit()
+        form.addRow("Business Name", self.mp_name)
+        form.addRow("Industry", self.mp_industry)
+        form.addRow("Description", self.mp_desc)
+        form.addRow("Currency", self.mp_currency)
+        form.addRow("Timezone", self.mp_timezone)
+        form.addRow("Website", self.mp_website)
+        form.addRow("AI Assistant Tone", self.mp_tone)
+        layout.addLayout(form)
+
+        save_btn = QPushButton("Save Store Profile")
+        save_btn.clicked.connect(self._save_merchant_profile)
+        layout.addWidget(save_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch()
+        return page, self._load_merchant_profile
+
+    def _load_merchant_profile(self):
+        try:
+            biz = self.api_client.get_my_business()
+            self._my_biz_id = biz["id"]
+            self.mp_name.setText(biz.get("name") or "")
+            self.mp_industry.setText(biz.get("industry") or "")
+            self.mp_desc.setPlainText(biz.get("description") or "")
+            self.mp_currency.setText(biz.get("currency") or "PKR")
+            self.mp_timezone.setText(biz.get("timezone") or "Asia/Karachi")
+            self.mp_website.setText(biz.get("website") or "")
+            self.mp_tone.setText(biz.get("tone") or "friendly and professional")
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
+
+    def _save_merchant_profile(self):
+        try:
+            self.api_client.update_my_business(
+                self._my_biz_id,
+                {
+                    "name": self.mp_name.text().strip(),
+                    "industry": self.mp_industry.text().strip(),
+                    "description": self.mp_desc.toPlainText().strip() or None,
+                    "currency": self.mp_currency.text().strip() or "PKR",
+                    "timezone": self.mp_timezone.text().strip() or "Asia/Karachi",
+                    "website": self.mp_website.text().strip() or None,
+                    "tone": self.mp_tone.text().strip() or "friendly and professional",
+                },
+            )
+            QMessageBox.information(self, "Saved", "Store profile updated!")
+        except Exception as err:
+            QMessageBox.critical(self, "Save Error", api_error_text(err))
+
+    def _page_merchant_products(self):
+        page, layout = self._page_shell(
+            "Products & Inventory",
+            "Manage products for your store via the authenticated FastAPI backend.",
+        )
+        self.m_prod_table = QTableWidget(0, 6)
+        self.m_prod_table.setHorizontalHeaderLabels(["ID", "Name", "Category", "Price", "Stock", "Description"])
+        self.m_prod_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.m_prod_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.m_prod_table.horizontalHeader().setStretchLastSection(True)
+        self.m_prod_table.itemSelectionChanged.connect(self._select_merchant_product)
+        layout.addWidget(self.m_prod_table, 1)
+
+        form = QFormLayout()
+        self.p_name = QLineEdit()
+        self.p_cat = QLineEdit()
+        self.p_desc = QLineEdit()
+        self.p_price = QDoubleSpinBox()
+        self.p_price.setRange(0.01, 999999999)
+        self.p_price.setDecimals(2)
+        self.p_stock = QSpinBox()
+        self.p_stock.setRange(0, 999999999)
+        form.addRow("Name *", self.p_name)
+        form.addRow("Category", self.p_cat)
+        form.addRow("Description", self.p_desc)
+        form.addRow("Price *", self.p_price)
+        form.addRow("Stock *", self.p_stock)
+        layout.addLayout(form)
+
+        row = QHBoxLayout()
+        for label, cb, prop in [
+            ("Add", self._m_add_product, None),
+            ("Update", self._m_update_product, None),
+            ("Delete", self._m_delete_product, "danger"),
+            ("Refresh", self._load_merchant_products, "secondary"),
+        ]:
+            b = QPushButton(label)
+            if prop:
+                b.setProperty(prop, True)
+            b.clicked.connect(cb)
+            row.addWidget(b)
+        layout.addLayout(row)
+        return page, self._load_merchant_products
+
+    def _load_merchant_products(self):
+        try:
+            products = self.api_client.get_products()
+            self.m_prod_table.setRowCount(len(products))
+            for r, p in enumerate(products):
+                vals = [p["id"], p["name"], p.get("category") or "", p["price"], p["stock_quantity"], p.get("description") or ""]
+                for c, v in enumerate(vals):
+                    item = QTableWidgetItem(str(v))
+                    if c == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, p)
+                    self.m_prod_table.setItem(r, c, item)
+            self.m_prod_table.resizeColumnsToContents()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
+
+    def _select_merchant_product(self):
+        items = self.m_prod_table.selectedItems()
+        if not items:
             self.selected_product_id = None
             return
+        p = self.m_prod_table.item(items[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        self.selected_product_id = p["id"]
+        self.p_name.setText(p.get("name") or "")
+        self.p_cat.setText(p.get("category") or "")
+        self.p_desc.setText(p.get("description") or "")
+        self.p_price.setValue(float(p.get("price") or 0))
+        self.p_stock.setValue(int(p.get("stock_quantity") or 0))
 
-        row = selected_items[0].row()
-        id_item = self.product_table.item(row, 0)
-
-        if id_item is None:
-            return
-
-        product_id = id_item.data(Qt.ItemDataRole.UserRole)
-        business_id = self.product_business_selector.currentData()
-
-        if product_id is None or business_id is None:
-            return
-
-        db = SessionLocal()
-
-        try:
-            product = (
-                db.query(Product)
-                .filter(
-                    Product.id == product_id,
-                    Product.business_id == business_id
-                )
-                .first()
-            )
-
-            if product is None:
-                return
-
-            self.selected_product_id = product.id
-            self.product_fields["name"].setText(product.name or "")
-            self.product_fields["category"].setText(product.category or "")
-            self.product_fields["description"].setPlainText(
-                product.description or ""
-            )
-            self.product_fields["price"].setValue(
-                float(product.price or 0)
-            )
-            self.product_fields["stock_quantity"].setValue(
-                int(product.stock_quantity or 0)
-            )
-
-        except Exception as error:
-            QMessageBox.critical(self, "Product Error", str(error))
-
-        finally:
-            db.close()
-
-    def validate_product_form(self):
-
-        name = self.product_fields["name"].text().strip()
-        business_id = self.product_business_selector.currentData()
-
-        if not name:
-            QMessageBox.warning(
-                self, "Validation Error", "Product name is required."
-            )
-            return None
-
-        if business_id is None:
-            QMessageBox.warning(
-                self, "No Business", "Select a business first."
-            )
-            return None
-
+    def _product_payload(self) -> dict:
         return {
-            "business_id": business_id,
-            "name": name,
-            "category": self.product_fields["category"].text().strip() or None,
-            "description": (
-                self.product_fields["description"].toPlainText().strip()
-                or None
-            ),
-            "price": self.product_fields["price"].value(),
-            "stock_quantity": self.product_fields["stock_quantity"].value(),
+            "name": self.p_name.text().strip(),
+            "category": self.p_cat.text().strip() or None,
+            "description": self.p_desc.text().strip() or None,
+            "price": float(self.p_price.value()),
+            "stock_quantity": int(self.p_stock.value()),
         }
 
-    def add_product(self):
-
-        data = self.validate_product_form()
-
-        if data is None:
-            return
-
-        db = SessionLocal()
-
+    def _m_add_product(self):
         try:
-            db.add(Product(**data))
-            db.commit()
+            self.api_client.create_product(self._product_payload())
+            self._load_merchant_products()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            QMessageBox.information(
-                self, "Success", "Product added successfully."
-            )
-
-            self.clear_product_form()
-            self.load_products()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(self, "Add Product Error", str(error))
-
-        finally:
-            db.close()
-
-    def update_product(self):
-
-        if self.selected_product_id is None:
-            QMessageBox.warning(
-                self, "Select Product",
-                "Select a product from the table first."
-            )
+    def _m_update_product(self):
+        if not self.selected_product_id:
             return
-
-        data = self.validate_product_form()
-
-        if data is None:
-            return
-
-        db = SessionLocal()
-
         try:
-            product = (
-                db.query(Product)
-                .filter(
-                    Product.id == self.selected_product_id,
-                    Product.business_id == data["business_id"]
-                )
-                .first()
-            )
+            self.api_client.update_product(self.selected_product_id, self._product_payload())
+            self._load_merchant_products()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            if product is None:
-                QMessageBox.warning(
-                    self, "Not Found", "Selected product was not found."
-                )
-                return
-
-            for field in (
-                "name", "category", "description",
-                "price", "stock_quantity"
-            ):
-                setattr(product, field, data[field])
-
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Product updated successfully."
-            )
-
-            self.clear_product_form()
-            self.load_products()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(self, "Update Product Error", str(error))
-
-        finally:
-            db.close()
-
-    def delete_product(self):
-
-        if self.selected_product_id is None:
-            QMessageBox.warning(
-                self, "Select Product",
-                "Select a product from the table first."
-            )
+    def _m_delete_product(self):
+        if not self.selected_product_id:
             return
-
-        answer = QMessageBox.question(
-            self,
-            "Confirm Delete",
-            "Are you sure you want to delete this product?",
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        business_id = self.product_business_selector.currentData()
-        db = SessionLocal()
-
         try:
-            product = (
-                db.query(Product)
-                .filter(
-                    Product.id == self.selected_product_id,
-                    Product.business_id == business_id
-                )
-                .first()
-            )
+            self.api_client.delete_product(self.selected_product_id)
+            self.selected_product_id = None
+            self._load_merchant_products()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            if product is None:
-                return
-
-            db.delete(product)
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Product deleted successfully."
-            )
-
-            self.clear_product_form()
-            self.load_products()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(self, "Delete Product Error", str(error))
-
-        finally:
-            db.close()
-
-    def clear_product_form(self):
-
-        self.selected_product_id = None
-
-        if not self.product_fields:
-            return
-
-        self.product_fields["name"].clear()
-        self.product_fields["category"].clear()
-        self.product_fields["description"].clear()
-        self.product_fields["price"].setValue(0)
-        self.product_fields["stock_quantity"].setValue(0)
-
-        if self.product_table is not None:
-            self.product_table.clearSelection()
-
-    # ==================================================
-    # KNOWLEDGE BASE
-    # ==================================================
-
-    def build_knowledge_base(self, layout):
-
-        layout.addWidget(QLabel("Select Business"))
-
-        self.knowledge_business_selector = QComboBox()
-        self.knowledge_business_selector.currentIndexChanged.connect(
-            self.load_knowledge_articles
+    def _page_merchant_kb(self):
+        page, layout = self._page_shell(
+            "Knowledge Base (Auto-Synced Embeddings)",
+            "Every add/update/delete goes through FastAPI so semantic embeddings stay in sync automatically.",
         )
-        layout.addWidget(self.knowledge_business_selector)
-
-        self.knowledge_search = QLineEdit()
-        self.knowledge_search.setPlaceholderText(
-            "Search articles by title or category..."
-        )
-        self.knowledge_search.textChanged.connect(
-            self.load_knowledge_articles
-        )
-        layout.addWidget(self.knowledge_search)
-
-        self.knowledge_table = QTableWidget()
-        self.knowledge_table.setColumnCount(4)
-        self.knowledge_table.setHorizontalHeaderLabels([
-            "ID", "Title", "Category", "Content"
-        ])
-
-        self.knowledge_table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
-        self.knowledge_table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
-        )
-        self.knowledge_table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
-        self.knowledge_table.horizontalHeader().setStretchLastSection(True)
-        self.knowledge_table.itemSelectionChanged.connect(
-            self.load_selected_knowledge
-        )
-
-        layout.addWidget(self.knowledge_table, 2)
+        self.m_kb_table = QTableWidget(0, 4)
+        self.m_kb_table.setHorizontalHeaderLabels(["ID", "Title", "Category", "Content"])
+        self.m_kb_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.m_kb_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.m_kb_table.horizontalHeader().setStretchLastSection(True)
+        self.m_kb_table.itemSelectionChanged.connect(self._select_merchant_kb)
+        layout.addWidget(self.m_kb_table, 1)
 
         form = QFormLayout()
-
-        self.knowledge_fields = {
-            "title": QLineEdit(),
-            "category": QLineEdit(),
-            "content": QTextEdit(),
-        }
-
-        self.knowledge_fields["content"].setMinimumHeight(130)
-        self.knowledge_fields["content"].setMaximumHeight(180)
-
-        form.addRow("Article Title *", self.knowledge_fields["title"])
-        form.addRow("Category *", self.knowledge_fields["category"])
-        form.addRow("Content *", self.knowledge_fields["content"])
-
+        self.kb_title = QLineEdit()
+        self.kb_cat = QLineEdit()
+        self.kb_content = QTextEdit()
+        self.kb_content.setMaximumHeight(90)
+        form.addRow("Title *", self.kb_title)
+        form.addRow("Category *", self.kb_cat)
+        form.addRow("Content *", self.kb_content)
         layout.addLayout(form)
 
-        buttons = QHBoxLayout()
+        row = QHBoxLayout()
+        for label, cb, prop in [
+            ("Add Article", self._m_add_kb, None),
+            ("Update Selected", self._m_update_kb, None),
+            ("Delete Selected", self._m_delete_kb, "danger"),
+            ("Refresh", self._load_merchant_kb, "secondary"),
+        ]:
+            b = QPushButton(label)
+            if prop:
+                b.setProperty(prop, True)
+            b.clicked.connect(cb)
+            row.addWidget(b)
+        layout.addLayout(row)
+        return page, self._load_merchant_kb
 
-        actions = [
-            ("Add Article", self.add_knowledge_article),
-            ("Update Selected", self.update_knowledge_article),
-            ("Delete Selected", self.delete_knowledge_article),
-            ("Clear Form", self.clear_knowledge_form),
-            ("Refresh Articles", self.load_knowledge_articles),
-        ]
-
-        for label, callback in actions:
-            button = QPushButton(label)
-            button.clicked.connect(callback)
-            buttons.addWidget(button)
-
-        layout.addLayout(buttons)
-
-        self.load_knowledge_businesses()
-
-    def load_knowledge_businesses(self):
-
-        db = SessionLocal()
-
+    def _load_merchant_kb(self):
         try:
-            businesses = (
-                db.query(Business)
-                .order_by(Business.id)
-                .all()
-            )
+            docs = self.api_client.get_knowledge_articles()
+            self.m_kb_table.setRowCount(len(docs))
+            for r, d in enumerate(docs):
+                vals = [d["id"], d["title"], d["category"], d["content"]]
+                for c, v in enumerate(vals):
+                    item = QTableWidgetItem(str(v))
+                    if c == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, d)
+                    self.m_kb_table.setItem(r, c, item)
+            self.m_kb_table.resizeColumnsToContents()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            self.knowledge_business_selector.blockSignals(True)
-            self.knowledge_business_selector.clear()
-
-            for business in businesses:
-                self.knowledge_business_selector.addItem(
-                    f"{business.name} (ID: {business.id})",
-                    business.id
-                )
-
-            self.knowledge_business_selector.blockSignals(False)
-            self.load_knowledge_articles()
-
-        except Exception as error:
-            self.knowledge_business_selector.blockSignals(False)
-            QMessageBox.critical(
-                self, "Knowledge Base Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-    def load_knowledge_articles(self, index=None):
-
-        if self.knowledge_table is None:
+    def _select_merchant_kb(self):
+        items = self.m_kb_table.selectedItems()
+        if not items:
+            self.selected_kb_id = None
             return
+        d = self.m_kb_table.item(items[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        self.selected_kb_id = d["id"]
+        self.kb_title.setText(d["title"])
+        self.kb_cat.setText(d["category"])
+        self.kb_content.setPlainText(d["content"])
 
-        business_id = self.knowledge_business_selector.currentData()
-
-        self.knowledge_table.setRowCount(0)
-        self.clear_knowledge_form()
-
-        if business_id is None:
-            return
-
-        search_text = self.knowledge_search.text().strip().lower()
-
-        db = SessionLocal()
-
-        try:
-            query = (
-                db.query(KnowledgeBase)
-                .filter(KnowledgeBase.business_id == business_id)
-            )
-
-            articles = query.order_by(KnowledgeBase.id.desc()).all()
-
-            if search_text:
-                articles = [
-                    article for article in articles
-                    if search_text in (article.title or "").lower()
-                    or search_text in (article.category or "").lower()
-                ]
-
-            self.knowledge_table.setRowCount(len(articles))
-
-            for row, article in enumerate(articles):
-
-                values = [
-                    article.id,
-                    article.title,
-                    article.category,
-                    article.content
-                ]
-
-                for column, value in enumerate(values):
-
-                    display_value = str(value or "")
-
-                    if column == 3 and len(display_value) > 100:
-                        display_value = display_value[:100] + "..."
-
-                    item = QTableWidgetItem(display_value)
-
-                    if column == 0:
-                        item.setData(
-                            Qt.ItemDataRole.UserRole,
-                            article.id
-                        )
-
-                    self.knowledge_table.setItem(row, column, item)
-
-            self.knowledge_table.resizeColumnsToContents()
-
-        except Exception as error:
-            QMessageBox.critical(
-                self, "Knowledge Base Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-        self.refresh_dashboard_stats()
-
-    def load_selected_knowledge(self):
-
-        selected_items = self.knowledge_table.selectedItems()
-
-        if not selected_items:
-            self.selected_knowledge_id = None
-            return
-
-        row = selected_items[0].row()
-        id_item = self.knowledge_table.item(row, 0)
-
-        if id_item is None:
-            return
-
-        article_id = id_item.data(Qt.ItemDataRole.UserRole)
-        business_id = self.knowledge_business_selector.currentData()
-
-        if article_id is None or business_id is None:
-            return
-
-        db = SessionLocal()
-
-        try:
-            article = (
-                db.query(KnowledgeBase)
-                .filter(
-                    KnowledgeBase.id == article_id,
-                    KnowledgeBase.business_id == business_id
-                )
-                .first()
-            )
-
-            if article is None:
-                return
-
-            self.selected_knowledge_id = article.id
-
-            self.knowledge_fields["title"].setText(article.title or "")
-            self.knowledge_fields["category"].setText(
-                article.category or ""
-            )
-            self.knowledge_fields["content"].setPlainText(
-                article.content or ""
-            )
-
-        except Exception as error:
-            QMessageBox.critical(
-                self, "Article Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-    def validate_knowledge_form(self):
-
-        title = self.knowledge_fields["title"].text().strip()
-        category = self.knowledge_fields["category"].text().strip()
-        content = (
-            self.knowledge_fields["content"].toPlainText().strip()
-        )
-
-        business_id = self.knowledge_business_selector.currentData()
-
-        if business_id is None:
-            QMessageBox.warning(
-                self, "No Business", "Select a business first."
-            )
-            return None
-
-        if not title:
-            QMessageBox.warning(
-                self, "Validation Error", "Article title is required."
-            )
-            return None
-
-        if len(title) > 200:
-            QMessageBox.warning(
-                self, "Validation Error",
-                "Title cannot exceed 200 characters."
-            )
-            return None
-
-        if not category:
-            QMessageBox.warning(
-                self, "Validation Error", "Category is required."
-            )
-            return None
-
-        if len(category) > 100:
-            QMessageBox.warning(
-                self, "Validation Error",
-                "Category cannot exceed 100 characters."
-            )
-            return None
-
-        if not content:
-            QMessageBox.warning(
-                self, "Validation Error", "Article content is required."
-            )
-            return None
-
-        if len(content) > 5000:
-            QMessageBox.warning(
-                self, "Validation Error",
-                "Content cannot exceed 5000 characters."
-            )
-            return None
-
+    def _kb_payload(self) -> dict:
         return {
-            "business_id": business_id,
-            "title": title,
-            "category": category,
-            "content": content,
+            "title": self.kb_title.text().strip(),
+            "category": self.kb_cat.text().strip(),
+            "content": self.kb_content.toPlainText().strip(),
         }
 
-    def add_knowledge_article(self):
-
-        data = self.validate_knowledge_form()
-
-        if data is None:
-            return
-
-        db = SessionLocal()
-
+    def _m_add_kb(self):
         try:
-            article = KnowledgeBase(**data)
+            self.api_client.create_knowledge_article(self._kb_payload())
+            self._load_merchant_kb()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            db.add(article)
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Knowledge article added successfully."
-            )
-
-            self.clear_knowledge_form()
-            self.load_knowledge_articles()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(
-                self, "Add Article Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-    def update_knowledge_article(self):
-
-        if self.selected_knowledge_id is None:
-            QMessageBox.warning(
-                self, "Select Article",
-                "Select an article from the table first."
-            )
+    def _m_update_kb(self):
+        if not self.selected_kb_id:
             return
-
-        data = self.validate_knowledge_form()
-
-        if data is None:
-            return
-
-        db = SessionLocal()
-
         try:
-            article = (
-                db.query(KnowledgeBase)
-                .filter(
-                    KnowledgeBase.id == self.selected_knowledge_id,
-                    KnowledgeBase.business_id == data["business_id"]
-                )
-                .first()
-            )
+            self.api_client.update_knowledge_article(self.selected_kb_id, self._kb_payload())
+            self._load_merchant_kb()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            if article is None:
-                QMessageBox.warning(
-                    self, "Not Found", "Article was not found."
-                )
-                return
-
-            article.title = data["title"]
-            article.category = data["category"]
-            article.content = data["content"]
-
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Knowledge article updated successfully."
-            )
-
-            self.clear_knowledge_form()
-            self.load_knowledge_articles()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(
-                self, "Update Article Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-    def delete_knowledge_article(self):
-
-        if self.selected_knowledge_id is None:
-            QMessageBox.warning(
-                self, "Select Article",
-                "Select an article from the table first."
-            )
+    def _m_delete_kb(self):
+        if not self.selected_kb_id:
             return
-
-        answer = QMessageBox.question(
-            self,
-            "Confirm Delete",
-            "Are you sure you want to delete this knowledge article?",
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
-        )
-
-        if answer != QMessageBox.StandardButton.Yes:
-            return
-
-        business_id = self.knowledge_business_selector.currentData()
-        db = SessionLocal()
-
         try:
-            article = (
-                db.query(KnowledgeBase)
-                .filter(
-                    KnowledgeBase.id == self.selected_knowledge_id,
-                    KnowledgeBase.business_id == business_id
-                )
-                .first()
-            )
+            self.api_client.delete_knowledge_article(self.selected_kb_id)
+            self.selected_kb_id = None
+            self._load_merchant_kb()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            if article is None:
-                QMessageBox.warning(
-                    self, "Not Found", "Article was not found."
-                )
-                return
-
-            # Delete the associated embedding first.
-            db.query(KnowledgeEmbedding).filter(
-                KnowledgeEmbedding.document_id == article.id
-            ).delete(synchronize_session=False)
-
-            db.delete(article)
-            db.commit()
-
-            QMessageBox.information(
-                self, "Success", "Knowledge article deleted successfully."
-            )
-
-            self.clear_knowledge_form()
-            self.load_knowledge_articles()
-
-        except Exception as error:
-            db.rollback()
-            QMessageBox.critical(
-                self, "Delete Article Error", str(error)
-            )
-
-        finally:
-            db.close()
-
-    def clear_knowledge_form(self):
-
-        self.selected_knowledge_id = None
-
-        if not self.knowledge_fields:
-            return
-
-        self.knowledge_fields["title"].clear()
-        self.knowledge_fields["category"].clear()
-        self.knowledge_fields["content"].clear()
-
-        if self.knowledge_table is not None:
-            self.knowledge_table.clearSelection()
-
-    # ==================================================
-    # AGENT MANAGEMENT
-    # ==================================================
-
-    def build_agent_management(self, layout):
-
-        layout.addWidget(QLabel("Owner / Admin Login"))
-
-        login_form = QFormLayout()
-
-        self.agent_email = QLineEdit()
-        self.agent_email.setPlaceholderText("Enter registered email")
-
-        self.agent_password = QLineEdit()
-        self.agent_password.setPlaceholderText("Enter password")
-        self.agent_password.setEchoMode(
-            QLineEdit.EchoMode.Password
+    def _page_merchant_orders(self):
+        page, layout = self._page_shell(
+            "Orders",
+            "Customer order lookup requires BOTH order number and customer name to match.",
         )
+        self.m_ord_table = QTableWidget(0, 5)
+        self.m_ord_table.setHorizontalHeaderLabels(["ID", "Order #", "Customer Name", "Status", "Total"])
+        self.m_ord_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.m_ord_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.m_ord_table.horizontalHeader().setStretchLastSection(True)
+        self.m_ord_table.itemSelectionChanged.connect(self._select_merchant_order)
+        layout.addWidget(self.m_ord_table, 1)
 
-        login_form.addRow("Email", self.agent_email)
-        login_form.addRow("Password", self.agent_password)
+        form = QFormLayout()
+        self.o_num = QLineEdit()
+        self.o_cust = QLineEdit()
+        self.o_status = QComboBox()
+        self.o_status.addItems(["pending", "processing", "shipped", "delivered", "cancelled"])
+        self.o_total = QDoubleSpinBox()
+        self.o_total.setRange(0.01, 999999999)
+        form.addRow("Order Number *", self.o_num)
+        form.addRow("Customer Name *", self.o_cust)
+        form.addRow("Status", self.o_status)
+        form.addRow("Total Amount *", self.o_total)
+        layout.addLayout(form)
 
-        layout.addLayout(login_form)
-
-        self.agent_login_button = QPushButton("Login to HelixCommerce API")
-        self.agent_login_button.clicked.connect(
-            self.login_agent_management
-        )
-        layout.addWidget(self.agent_login_button)
-
-        self.agent_login_status = QLabel("Not connected")
-        layout.addWidget(self.agent_login_status)
-
-        layout.addSpacing(15)
-        layout.addWidget(QLabel("Available Agents"))
-
-        self.agent_checkboxes = {}
-
-        for agent_name, display_name in [
-            ("support", "Support Agent"),
-            ("sales", "Sales Agent"),
+        row = QHBoxLayout()
+        for label, cb, prop in [
+            ("Add Order", self._m_add_order, None),
+            ("Update Selected", self._m_update_order, None),
+            ("Delete Selected", self._m_delete_order, "danger"),
+            ("Refresh", self._load_merchant_orders, "secondary"),
         ]:
+            b = QPushButton(label)
+            if prop:
+                b.setProperty(prop, True)
+            b.clicked.connect(cb)
+            row.addWidget(b)
+        layout.addLayout(row)
+        return page, self._load_merchant_orders
 
-            checkbox = QCheckBox(display_name)
-            checkbox.setEnabled(False)
+    def _load_merchant_orders(self):
+        try:
+            orders = self.api_client.get_orders()
+            self.m_ord_table.setRowCount(len(orders))
+            for r, o in enumerate(orders):
+                vals = [o["id"], o["order_number"], o["customer_name"], o["status"], o["total_amount"]]
+                for c, v in enumerate(vals):
+                    item = QTableWidgetItem(str(v))
+                    if c == 0:
+                        item.setData(Qt.ItemDataRole.UserRole, o)
+                    self.m_ord_table.setItem(r, c, item)
+            self.m_ord_table.resizeColumnsToContents()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            checkbox.toggled.connect(
-                lambda enabled, name=agent_name:
-                self.update_agent_status(name, enabled)
+    def _select_merchant_order(self):
+        items = self.m_ord_table.selectedItems()
+        if not items:
+            self.selected_order_id = None
+            return
+        o = self.m_ord_table.item(items[0].row(), 0).data(Qt.ItemDataRole.UserRole)
+        self.selected_order_id = o["id"]
+        self.o_num.setText(o["order_number"])
+        self.o_cust.setText(o["customer_name"])
+        self.o_status.setCurrentText(o["status"])
+        self.o_total.setValue(float(o["total_amount"]))
+
+    def _m_add_order(self):
+        try:
+            self.api_client.create_order(
+                {
+                    "order_number": self.o_num.text().strip(),
+                    "customer_name": self.o_cust.text().strip(),
+                    "status": self.o_status.currentText(),
+                    "total_amount": float(self.o_total.value()),
+                }
             )
+            self._load_merchant_orders()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            self.agent_checkboxes[agent_name] = checkbox
-            layout.addWidget(checkbox)
+    def _m_update_order(self):
+        if not self.selected_order_id:
+            return
+        try:
+            self.api_client.update_order(
+                self.selected_order_id,
+                {
+                    "customer_name": self.o_cust.text().strip(),
+                    "status": self.o_status.currentText(),
+                    "total_amount": float(self.o_total.value()),
+                },
+            )
+            self._load_merchant_orders()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-        refresh_button = QPushButton("Refresh Agents")
-        refresh_button.clicked.connect(
-            self.load_agent_configurations
+    def _m_delete_order(self):
+        if not self.selected_order_id:
+            return
+        try:
+            self.api_client.delete_order(self.selected_order_id)
+            self.selected_order_id = None
+            self._load_merchant_orders()
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
+
+    def _page_merchant_agents(self):
+        page, layout = self._page_shell(
+            "Agent Management",
+            "Enable or disable your store's AI agents. Disabled agents immediately stop responding on the storefront and API.",
         )
-        layout.addWidget(refresh_button)
+        self.m_agent_checks: dict[str, QCheckBox] = {}
+        for name, desc in [
+            ("sales", "Sales Agent — Grounded product discovery & recommendations"),
+            ("support", "Customer Support Agent — Policy RAG & verified order tracking"),
+        ]:
+            cb = QCheckBox(desc)
+            cb.toggled.connect(lambda checked, n=name: self._toggle_merchant_agent(n, checked))
+            self.m_agent_checks[name] = cb
+            layout.addWidget(cb)
+        layout.addStretch()
 
-    def login_agent_management(self):
-
-        email = self.agent_email.text().strip()
-        password = self.agent_password.text()
-
-        if not email or not password:
-            QMessageBox.warning(
-                self,
-                "Login Required",
-                "Enter your email and password."
-            )
-            return
-
-        try:
-            self.api_client.login(email, password)
-
-            self.agent_password.clear()
-
-            self.agent_login_status.setText(
-                f"Connected as {email}"
-            )
-
-            for checkbox in self.agent_checkboxes.values():
-                checkbox.setEnabled(True)
-
-            self.load_agent_configurations()
-
-        except Exception as error:
-
-            self.agent_login_status.setText("Connection failed")
-
-            QMessageBox.critical(
-                self,
-                "Login Error",
-                self.get_api_error_message(error)
-            )
-
-    def load_agent_configurations(self):
-
-        if not self.api_client.access_token:
-            QMessageBox.warning(
-                self,
-                "Login Required",
-                "Please login before loading agents."
-            )
-            return
-
-        try:
-            data = self.api_client.get_agents()
-            agents = data.get("agents", {})
-
-            for agent_name, checkbox in self.agent_checkboxes.items():
-
-                configuration = agents.get(agent_name)
-
-                if configuration is None:
-                    continue
-
-                checkbox.blockSignals(True)
-                checkbox.setChecked(
-                    configuration.get("enabled", False)
-                )
-                checkbox.blockSignals(False)
-
-            self.agent_login_status.setText(
-                f"Connected | Business ID: {data.get('business_id')}"
-            )
-
-        except Exception as error:
-            QMessageBox.critical(
-                self,
-                "Agent Loading Error",
-                self.get_api_error_message(error)
-            )
-
-    def update_agent_status(self, agent_name, enabled):
-
-        if not self.api_client.access_token:
-            return
-
-        checkbox = self.agent_checkboxes[agent_name]
-
-        try:
-            self.api_client.update_agent(
-                agent_name,
-                enabled
-            )
-
-            self.agent_login_status.setText(
-                f"{agent_name.title()} Agent updated successfully."
-            )
-
-        except Exception as error:
-
-            checkbox.blockSignals(True)
-            checkbox.setChecked(not enabled)
-            checkbox.blockSignals(False)
-
-            QMessageBox.critical(
-                self,
-                "Agent Update Error",
-                self.get_api_error_message(error)
-            )
-
-    def get_api_error_message(self, error):
-
-        response = getattr(error, "response", None)
-
-        if response is not None:
+        def refresh():
             try:
-                detail = response.json().get("detail")
-                if detail:
-                    return str(detail)
-            except Exception:
-                pass
+                agents = self.api_client.get_agents().get("agents", {})
+                for name, cb in self.m_agent_checks.items():
+                    cb.blockSignals(True)
+                    cb.setChecked(bool(agents.get(name, {}).get("enabled", True)))
+                    cb.blockSignals(False)
+            except Exception as err:
+                QMessageBox.warning(self, "Agent Settings", api_error_text(err))
 
-        return str(error)
+        return page, refresh
 
-    # ==================================================
-    # SALES AGENT
-    # ==================================================
-
-    def build_sales_agent(self, layout):
-
-        layout.addWidget(QLabel("Product Recommendation Assistant"))
-
-        layout.addWidget(
-            QLabel("Enter a customer's product requirement:")
-        )
-
-        self.sales_query_input = QTextEdit()
-        self.sales_query_input.setPlaceholderText(
-            "Example: I need a black handbag for daily use."
-        )
-        self.sales_query_input.setFixedHeight(100)
-
-        layout.addWidget(self.sales_query_input)
-
-        self.sales_recommend_button = QPushButton(
-            "Find Recommended Products"
-        )
-
-        self.sales_recommend_button.clicked.connect(
-            self.run_sales_recommendations
-        )
-
-        layout.addWidget(self.sales_recommend_button)
-
-        self.sales_status_label = QLabel(
-            "Login through Agent Management before using Sales Agent."
-        )
-        self.sales_status_label.setWordWrap(True)
-
-        layout.addWidget(self.sales_status_label)
-
-        layout.addWidget(QLabel("Recommended Products"))
-
-        self.sales_results = QTextEdit()
-        self.sales_results.setReadOnly(True)
-
-        layout.addWidget(self.sales_results)
-
-    def run_sales_recommendations(self):
-
-        if not self.api_client.access_token:
-            QMessageBox.warning(
-                self,
-                "Login Required",
-                "Please login through Agent Management first."
-            )
-            return
-
-        query = self.sales_query_input.toPlainText().strip()
-
-        if not query:
-            QMessageBox.warning(
-                self,
-                "Query Required",
-                "Please enter a customer requirement."
-            )
-            return
-
-        self.sales_recommend_button.setEnabled(False)
-        self.sales_status_label.setText("Searching products...")
-        self.sales_results.clear()
-
+    def _toggle_merchant_agent(self, agent_name: str, enabled: bool):
         try:
-            data = self.api_client.get_sales_recommendations(query)
+            self.api_client.update_agent(agent_name, enabled)
+        except Exception as err:
+            QMessageBox.critical(self, "Error", api_error_text(err))
 
-            status = data.get("status")
-            products = data.get("products", [])
-
-            if status == "success" and products:
-
-                output = ""
-
-                for index, product in enumerate(products, start=1):
-
-                    output += (
-                        f"{index}. {product.get('name', 'Unnamed Product')}\n"
-                        f"   Price: {product.get('price')}\n"
-                        f"   Category: {product.get('category')}\n"
-                        f"   Stock: {product.get('stock_quantity')}\n"
-                        f"   Description: {product.get('description') or 'N/A'}\n\n"
-                    )
-
-                self.sales_results.setPlainText(output)
-                self.sales_status_label.setText(
-                    f"{len(products)} matching product(s) found."
-                )
-
-            else:
-                self.sales_results.setPlainText(
-                    data.get("message", "No matching products found.")
-                )
-                self.sales_status_label.setText("No recommendations found.")
-
-        except Exception as error:
-
-            self.sales_status_label.setText("Request failed.")
-
-            QMessageBox.critical(
-                self,
-                "Sales Agent Error",
-                self.get_api_error_message(error)
-            )
-
-        finally:
-            self.sales_recommend_button.setEnabled(True)
-
-    def build_service_agent(self, layout):
-        title = QLabel("Customer Support Agent")
-        title.setStyleSheet("font-size: 22px; font-weight: bold;")
-        layout.addWidget(title)
-
-        description = QLabel(
-            "Ask customer questions or check order status."
+    def _page_merchant_sales(self):
+        page, layout = self._page_shell(
+            "Sales Agent (Grounded to Your Store)",
+            "Test product recommendations grounded strictly in your store's live catalog.",
         )
-        layout.addWidget(description)
+        self.sales_in = QLineEdit()
+        self.sales_in.setPlaceholderText("e.g., What is the price of leather tote?")
+        btn = QPushButton("Ask Sales Agent")
+        self.sales_out = QTextEdit()
+        self.sales_out.setReadOnly(True)
 
-        self.service_query_input = QTextEdit()
-        self.service_query_input.setPlaceholderText(
-            "Example: What is your return policy?"
-        )
-        self.service_query_input.setFixedHeight(100)
-        layout.addWidget(self.service_query_input)
-
-        self.service_button = QPushButton("Get Support Response")
-        self.service_button.clicked.connect(self.run_service_query)
-        layout.addWidget(self.service_button)
-
-        self.service_status_label = QLabel("")
-        layout.addWidget(self.service_status_label)
-
-        self.service_result_output = QTextEdit()
-        self.service_result_output.setReadOnly(True)
-        layout.addWidget(self.service_result_output)
-
-    def run_service_query(self):
-        if not self.api_client.access_token:
-            QMessageBox.warning(
-                self,
-                "Login Required",
-                "Please login through Agent Management first."
-            )
-            return
-
-        customer_query = self.service_query_input.toPlainText().strip()
-
-        if not customer_query:
-            QMessageBox.warning(
-                self,
-                "Empty Query",
-                "Please enter a customer question."
-            )
-            return
-
-        self.service_button.setEnabled(False)
-        self.service_status_label.setText("Processing customer query...")
-        self.service_result_output.clear()
-
-        try:
-            data = self.api_client.get_service_response(customer_query)
-
-            result = data.get("result", {})
-
-            if data.get("status") != "success":
-                message = data.get("message", "Service request failed.")
-                self.service_result_output.setPlainText(message)
-                return
-
-            if not result:
-                self.service_result_output.setPlainText(
-                    "No support response was returned."
+        def run():
+            try:
+                res = self.api_client.get_sales_recommendations(self.sales_in.text().strip())
+                self.sales_out.setPlainText(
+                    f"Store: {res.get('business_name', '-')}\n"
+                    f"Mode: {res.get('generation_mode', '-')}\n"
+                    f"Status: {res.get('status', '-')}\n\n"
+                    f"{res.get('answer') or res.get('message', '')}"
                 )
-                return
+            except Exception as err:
+                self.sales_out.setPlainText(f"Error: {api_error_text(err)}")
 
-            answer = result.get("answer", "No answer available.")
-            intent = result.get("intent", data.get("intent", "Unknown"))
-            confidence = result.get("confidence", "Not available")
-            sources = result.get("sources", [])
+        btn.clicked.connect(run)
+        layout.addWidget(self.sales_in)
+        layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.sales_out, 1)
+        return page, None
 
-            output = (
-                f"Intent: {intent}\n"
-                f"Confidence: {confidence}\n\n"
-                f"Answer:\n{answer}"
-            )
+    def _page_merchant_support(self):
+        page, layout = self._page_shell(
+            "Customer Support Agent (Grounded + Verified Orders)",
+            "Test policy answers from your knowledge base or verify order tracking using order number + customer name.",
+        )
+        self.sup_in = QLineEdit()
+        self.sup_in.setPlaceholderText("e.g., What is your shipping policy? or Track order ORD-1001")
+        self.sup_name = QLineEdit()
+        self.sup_name.setPlaceholderText("Customer full name (required for order tracking)")
+        btn = QPushButton("Ask Support Agent")
+        self.sup_out = QTextEdit()
+        self.sup_out.setReadOnly(True)
 
-            if sources:
-                output += "\n\nSources:"
-                for source in sources:
-                    output += f"\n- {source.get('title', 'Knowledge Base')}"
+        def run():
+            try:
+                res = self.api_client.get_service_response(
+                    self.sup_in.text().strip(),
+                    self.sup_name.text().strip() or None,
+                )
+                inner = res.get("result", res)
+                sources = ", ".join(s.get("title", "") for s in inner.get("sources", []))
+                self.sup_out.setPlainText(
+                    f"Store: {inner.get('business_name', '-')}\n"
+                    f"Intent: {res.get('intent', '-')}\n"
+                    f"Confidence: {inner.get('confidence', '-')}\n"
+                    f"Mode: {inner.get('generation_mode', '-')}\n"
+                    + (f"Sources: {sources}\n" if sources else "")
+                    + f"\n{inner.get('answer') or inner.get('message', '')}"
+                )
+            except Exception as err:
+                self.sup_out.setPlainText(f"Error: {api_error_text(err)}")
 
-            self.service_result_output.setPlainText(output)
-            self.service_status_label.setText("Response received.")
+        btn.clicked.connect(run)
+        layout.addWidget(self.sup_in)
+        layout.addWidget(self.sup_name)
+        layout.addWidget(btn, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.sup_out, 1)
+        return page, None
 
-        except Exception as error:
-            self.service_status_label.setText("Request failed.")
-            QMessageBox.critical(
-                self,
-                "Service Agent Error",
-                self.get_api_error_message(error)
-            )
+    def _page_roadmap(self):
+        page, layout = self._page_shell(
+            "FYP-II Planned Modules (Remaining 60%)",
+            "These modules are intentionally scheduled for Feb–Apr 2027 per the FYP proposal.",
+        )
+        info = QLabel(
+            "• Cart Recovery Agent & APScheduler follow-up jobs\n"
+            "• Lead & Booking Agent and lead pipeline dashboard\n"
+            "• Trust & Action Guardian rule engine, approval queue & full audit trail\n"
+            "• Trigger-Condition-Action Workflow Engine\n"
+            "• Analytics charts, performance KPIs & usability evaluation\n"
+        )
+        info.setObjectName("card")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        layout.addStretch()
+        return page, None
 
-        finally:
-            self.service_button.setEnabled(True)
-
-
-    # ==================================================
-    # NAVIGATION
-    # ==================================================
-
-    def change_page(self, index):
-
-        self.pages.setCurrentIndex(index)
-
-        if index == 0:
-            self.refresh_dashboard_stats()
-
-        elif index == 1:
-            self.load_businesses()
-
-        elif index == 2:
-            self.load_product_businesses()
-
-        elif index == 3:
-            self.load_knowledge_businesses()
-        elif index == 4:
-            if self.api_client.access_token:
-                self.load_agent_configurations()
-
-
-# ======================================================
-# APPLICATION ENTRY POINT
-# ======================================================
 
 def main():
-
     app = QApplication(sys.argv)
+    api_client = HelixAPIClient()
+    state = {"window": None}
 
-    window = HelixCommerceWindow()
-    window.show()
+    def show_login():
+        dialog = LoginWindow(api_client)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            window = HelixCommerceWindow(api_client, on_logout=show_login)
+            state["window"] = window
+            window.show()
+        else:
+            app.quit()
 
-    sys.exit(app.exec())
+    show_login()
+    if state["window"] is not None:
+        sys.exit(app.exec())
 
 
 if __name__ == "__main__":

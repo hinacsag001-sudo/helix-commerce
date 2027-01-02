@@ -1,16 +1,31 @@
 :root {
   font-family: Inter, "Segoe UI", Arial, sans-serif;
-  color: #172033;
-  background: #f7f8fc;
+  color: #45483A;
+  background: #F7F3E9;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --navy: #172033;
-  --blue: #3157d5;
-  --violet: #7656d6;
-  --ink-muted: #68748a;
-  --surface: #ffffff;
-  --line: #e5e8ef;
+
+  /* Core brand palette */
+  --pistachio: #A8B58A;
+  --pistachio-soft: #E8EDE0;
+  --pistachio-dark: #465432;
+  --beige: #E8D8B9;
+  --beige-soft: #F2E8D5;
+  --cream: #F7F3E9;
+  --burgundy: #702F3D;
+  --burgundy-dark: #58232F;
+  --burgundy-soft: #F2E4E7;
+  --charcoal: #45483A;
+  --charcoal-deep: #32352A;
+
+  /* Semantic aliases */
+  --navy: var(--charcoal);
+  --blue: var(--burgundy);
+  --violet: var(--pistachio);
+  --ink-muted: #666959;
+  --surface: #FFFCF6;
+  --line: #E0D0B2;
 }
 
 * {
@@ -25,11 +40,14 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background: #f7f8fc;
+  background: var(--cream);
+  color: var(--charcoal);
 }
 
 button,
-input {
+input,
+textarea,
+select {
   font: inherit;
 }
 

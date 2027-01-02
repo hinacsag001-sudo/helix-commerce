@@ -1,7 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
   base: '/shop/',
@@ -11,6 +10,15 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      '/auth': 'http://127.0.0.1:8000',
+      '/admin': 'http://127.0.0.1:8000',
+      '/businesses': 'http://127.0.0.1:8000',
+      '/products': 'http://127.0.0.1:8000',
+      '/knowledge-base': 'http://127.0.0.1:8000',
+      '/orders': 'http://127.0.0.1:8000',
+      '/agents': 'http://127.0.0.1:8000',
+      '/sales': 'http://127.0.0.1:8000',
+      '/service': 'http://127.0.0.1:8000',
       '/store': 'http://127.0.0.1:8000',
     },
   },
